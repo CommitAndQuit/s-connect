@@ -3,6 +3,7 @@ package com.suzuki.sconnect.ble.protocol;
 import com.suzuki.sconnect.utils.DebugLogger;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 /**
  * Packet builder with extensive debug logging
@@ -462,24 +463,48 @@ public class SuzukiPacketBuilder {
      */
     public static class TurnIcon {
         public static final int NONE = 46;
-        public static final int STRAIGHT = 1;
-        public static final int TURN_LEFT_2 = 2; // Pattern mapping from w0.java
+        public static final int TURN_LEFT = 1;
+        public static final int SHARP_LEFT = 2;
         public static final int SLIGHT_LEFT = 3;
-        public static final int TURN_LEFT = 4;
-        public static final int SLIGHT_RIGHT = 5;
-        public static final int TURN_RIGHT = 6;
+        public static final int TURN_RIGHT = 4;
+        public static final int SHARP_RIGHT = 5;
+        public static final int SLIGHT_RIGHT = 6;
+        public static final int U_TURN = 7;
+        public static final int STRAIGHT = 8;
+        public static final int DESTINATION = 9;
+        public static final int ARRIVE = 9;
+        public static final int RAMP_RIGHT = 10;
+        public static final int ROUNDABOUT_EXIT_1 = 20;
+        public static final int ROUNDABOUT_EXIT_2 = 21;
+        public static final int ROUNDABOUT_EXIT_3 = 22;
+        public static final int ROUNDABOUT_EXIT_4 = 23;
+        public static final int ROUNDABOUT_EXIT_5 = 24;
+        public static final int ROUNDABOUT_EXIT_6 = 25;
+        public static final int ROUNDABOUT_EXIT_7 = 26;
+        public static final int FORK_SLIGHT_LEFT = 27;
+        public static final int FORK_SLIGHT_RIGHT = 28;
+        public static final int FORK_SHARP_LEFT = 29;
+        public static final int FORK_SHARP_RIGHT = 30;
+        public static final int MERGE_LEFT = 31;
+        public static final int MERGE_RIGHT = 32;
+        public static final int U_TURN_ALT = 39;
+        public static final int ROUNDABOUT_ENTER = 45;
+
+        // Deprecated aliases / compatibility constants
+        @Deprecated
+        public static final int TURN_LEFT_2 = 2;
+        @Deprecated
         public static final int U_TURN_LEFT = 7;
-        public static final int U_TURN_RIGHT = 8;
-        public static final int ROUNDABOUT = 9;
-        public static final int ROUNDABOUT_EXIT_1 = 9;
-        public static final int ROUNDABOUT_EXIT_2 = 9;
+        @Deprecated
+        public static final int U_TURN_RIGHT = 39;
+        @Deprecated
+        public static final int ROUNDABOUT = 45;
+        @Deprecated
         public static final int FAST_CONNECTION = 10;
         public static final int ICON_11 = 11;
         public static final int ICON_12 = 12;
         public static final int ICON_13 = 13;
         public static final int ICON_14 = 14;
-        public static final int DESTINATION = 15;
-        public static final int ARRIVE = 15;
         public static final int ICON_16 = 16;
         public static final int ICON_17 = 17;
         public static final int ICON_18 = 18;
@@ -495,7 +520,7 @@ public class SuzukiPacketBuilder {
         public static final int ICON_28 = 28;
         public static final int ICON_29 = 29;
         public static final int ICON_30 = 30;
-        public static final int FERRY = 31;
+        public static final int FERRY = 43;
         public static final int ICON_32 = 32;
         public static final int ICON_33 = 33;
         public static final int ICON_34 = 34;
@@ -514,7 +539,7 @@ public class SuzukiPacketBuilder {
 
     /**
      * Maps Mappls Maneuver ID to Suzuki Instrument Cluster Icon ID.
-     * Table extracted from decompiled original Suzuki app (w0.java).
+     * Table extracted from decompiled original Suzuki app (d2.java).
      *
      * @param mapplsId The maneuver lookup ID from Mappls SDK
      * @return The remapped Suzuki cluster icon ID (byte value)
@@ -522,27 +547,27 @@ public class SuzukiPacketBuilder {
     public static int mapMapplsToClusterIcon(int mapplsId) {
         switch (mapplsId) {
             case 0:
-                return 1; // Straight
+                return 1; // Turn Left
             case 1:
-                return 2;
+                return 2; // Sharp Left
             case 2:
-                return 5;
+                return 3; // Slight Left
             case 3:
-                return 6;
+                return 4; // Turn Right
             case 4:
-                return 3;
+                return 5; // Sharp Right
             case 5:
-                return 4;
+                return 6; // Slight Right
             case 6:
-                return 8;
+                return 7; // U-Turn
             case 7:
-                return 7;
+                return 8; // Straight
             case 8:
             case 9:
             case 10:
-                return 9; // Roundabouts
+                return 9; // Destination
             case 75:
-                return 10;
+                return 10; // Ramp right
             case 11:
                 return 11;
             case 12:
@@ -552,7 +577,7 @@ public class SuzukiPacketBuilder {
             case 14:
                 return 14;
             case 53:
-                return 15; // Destination/Arrive
+                return 15;
             case 54:
                 return 16;
             case 55:
@@ -562,7 +587,7 @@ public class SuzukiPacketBuilder {
             case 57:
                 return 19;
             case 65:
-                return 20;
+                return 20; // Roundabout exit 1
             case 66:
                 return 21;
             case 67:
@@ -574,7 +599,7 @@ public class SuzukiPacketBuilder {
             case 70:
                 return 25;
             case 71:
-                return 26;
+                return 26; // Roundabout exit 7
             case 19:
                 return 27;
             case 20:
@@ -584,12 +609,14 @@ public class SuzukiPacketBuilder {
             case 18:
                 return 30;
             case 15:
-                return 31;
-            case 16:
-            case 31:
-                return 32;
+            case 26:
+            case 27:
             case 28:
                 return 31;
+            case 16:
+            case 30:
+            case 31:
+                return 32;
             case 21:
                 return 33;
             case 22:
@@ -603,7 +630,7 @@ public class SuzukiPacketBuilder {
             case 73:
                 return 38;
             case 41:
-                return 39;
+                return 39; // U-Turn India
             case 50:
                 return 40;
             case 51:
@@ -611,14 +638,58 @@ public class SuzukiPacketBuilder {
             case 52:
                 return 42;
             case 36:
-                return 43;
+                return 43; // Ferry
             case 74:
                 return 44;
             case 72:
                 return 45;
             default:
-                return TurnIcon.NONE;
+                return TurnIcon.NONE; // 46
         }
+    }
+
+    public static class FormattedDistance {
+        public final String value;
+        public final String unit;
+
+        public FormattedDistance(String value, String unit) {
+            this.value = value;
+            this.unit = unit;
+        }
+    }
+
+    /**
+     * Safe distance formatting strictly producing 4 characters.
+     * Matches decompiled protocol formatting rules.
+     */
+    public static FormattedDistance formatDistance(int distanceMeters) {
+        String distStr;
+        String unit;
+
+        if (distanceMeters < 1000) {
+            distStr = String.format(Locale.US, "%04d", Math.max(0, distanceMeters));
+            unit = "M";
+        } else {
+            double km = distanceMeters / 1000.0;
+            if (km < 9.95) {
+                distStr = String.format(Locale.US, "%04.1f", km);
+            } else if (km < 99.95) {
+                distStr = String.format(Locale.US, "%04.1f", km);
+            } else {
+                distStr = String.format(Locale.US, "%04d", Math.min(9999, (int) Math.round(km)));
+            }
+            unit = "K";
+        }
+
+        if (distStr.length() > 4) {
+            distStr = distStr.substring(0, 4);
+        } else {
+            while (distStr.length() < 4) {
+                distStr = "0" + distStr;
+            }
+        }
+
+        return new FormattedDistance(distStr, unit);
     }
 
     /**
@@ -658,46 +729,14 @@ public class SuzukiPacketBuilder {
         byte[] packet = new byte[PACKET_SIZE];
         try {
             // 1. Prepare distance component
-            String distStr;
-            String unit;
-
-            if (distanceMeters < 1000) {
-                distStr = String.format("%04d", distanceMeters);
-                unit = "M";
-            } else {
-                // For km, show like "1.2" as "01.2" but protocol expects 4 digits
-                // Looking at w0.java, it uses float formatting.
-                // Simplified: round to km for now if > 1km to avoid complex decimal logic in
-                // test
-                double km = distanceMeters / 1000.0;
-                if (km < 10) {
-                    distStr = String.format("%04.1f", km).replace(".", ""); // "1.2" -> "012" -> pad to 4?
-                    // No, w0.java does: substring(1, 4) etc.
-                    // Actually, let's keep it simple as "0001" K for 1km for now.
-                    distStr = String.format("%04d", Math.round(km));
-                } else {
-                    distStr = String.format("%04d", Math.round(km));
-                }
-                unit = "K";
-            }
+            FormattedDistance dist = formatDistance(distanceMeters);
+            String distStr = dist.value;
+            String unit = dist.unit;
 
             // Prepare total distance component
-            String totalDistStr;
-            String totalUnit;
-
-            if (totalDistanceRemaining < 1000) {
-                totalDistStr = String.format("%04d", totalDistanceRemaining);
-                totalUnit = "M";
-            } else {
-                double totalKm = totalDistanceRemaining / 1000.0;
-                if (totalKm < 10) {
-                    totalDistStr = String.format("%04.1f", totalKm).replace(".", "");
-                    totalDistStr = String.format("%04d", Math.round(totalKm)); // fallback to same logic
-                } else {
-                    totalDistStr = String.format("%04d", Math.round(totalKm));
-                }
-                totalUnit = "K";
-            }
+            FormattedDistance totalDist = formatDistance(totalDistanceRemaining);
+            String totalDistStr = totalDist.value;
+            String totalUnit = totalDist.unit;
 
             // ETA must be 6 chars. Pad if necessary.
             if (etaStr == null || etaStr.length() != 6) {

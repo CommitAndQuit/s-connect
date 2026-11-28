@@ -90,23 +90,7 @@ public class BleConnectionService extends Service {
                 byte[] packet = intent.getByteArrayExtra(EXTRA_PACKET);
                 if (packet != null && bluetoothGatt != null && gattCallback != null) {
                     DebugLogger.d("Service", "Received request to send packet: " + packet.length + " bytes");
-
-                    // Decompiled code sends packets 3 times with 200ms delay for reliability
-                    // Use a background thread to avoid blocking
-                    final byte[] finalPacket = packet;
-                    new Thread(() -> {
-                        for (int i = 0; i < 3; i++) {
-                            try {
-                                Thread.sleep(200);
-                            } catch (InterruptedException e) {
-                                DebugLogger.e("Service", "Interrupted during packet delay", e);
-                            }
-                            if (bluetoothGatt != null && gattCallback != null) {
-                                DebugLogger.d("Service", "Sending packet attempt " + (i + 1) + "/3");
-                                gattCallback.writePacket(bluetoothGatt, finalPacket);
-                            }
-                        }
-                    }).start();
+                    gattCallback.writePacket(bluetoothGatt, packet);
                 } else {
                     DebugLogger.w("Service", "Cannot send packet: " +
                             (packet == null ? "null packet" : (bluetoothGatt == null ? "gatt null" : "callback null")));

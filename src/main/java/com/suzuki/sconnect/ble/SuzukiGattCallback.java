@@ -10,7 +10,9 @@ import android.bluetooth.BluetoothGattCharacteristic;
 import android.bluetooth.BluetoothGattDescriptor;
 import android.bluetooth.BluetoothGattService;
 
+import java.util.LinkedList;
 import java.util.List;
+import java.util.Queue;
 import java.util.UUID;
 
 /**
@@ -19,6 +21,9 @@ import java.util.UUID;
 public class SuzukiGattCallback extends BluetoothGattCallback {
     private static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private static final int MTU_SIZE = 250;
+
+    private final Queue<byte[]> writeQueue = new LinkedList<>();
+    private boolean isWritePending = false;
 
     private BluetoothGattCharacteristic writeCharacteristic;
     private BluetoothGattCharacteristic notifyCharacteristic;
@@ -74,6 +79,10 @@ public class SuzukiGattCallback extends BluetoothGattCallback {
         } else if (newState == BluetoothGatt.STATE_DISCONNECTED) {
             setState("DISCONNECTED");
             DebugLogger.w("GATT", "Disconnected from GATT server");
+            synchronized (writeQueue) {
+                writeQueue.clear();
+                isWritePending = false;
+            }
             listener.onDisconnected();
         }
     }
@@ -275,20 +284,64 @@ public class SuzukiGattCallback extends BluetoothGattCallback {
         } else {
             DebugLogger.e("GATT", "✗ Write failed with status: " + status);
         }
+
+        byte[] nextPacket = null;
+        synchronized (writeQueue) {
+            if (!writeQueue.isEmpty()) {
+                nextPacket = writeQueue.poll();
+            } else {
+                isWritePending = false;
+            }
+        }
+        if (nextPacket != null) {
+            executeWrite(gatt, nextPacket);
+        }
     }
 
     public void writePacket(BluetoothGatt gatt, byte[] packet) {
-        if (writeCharacteristic != null) {
+        if (packet == null) return;
+        synchronized (writeQueue) {
+            if (isWritePending) {
+                writeQueue.add(packet);
+                return;
+            }
+            isWritePending = true;
+        }
+        executeWrite(gatt, packet);
+    }
+
+    private void executeWrite(BluetoothGatt gatt, byte[] packet) {
+        if (writeCharacteristic != null && gatt != null) {
             DebugLogger.logPacket("GATT", "→ Sending to vehicle", packet);
             writeCharacteristic.setValue(packet);
             try {
                 boolean result = gatt.writeCharacteristic(writeCharacteristic);
                 DebugLogger.d("GATT", "  writeCharacteristic() returned: " + result);
+                if (!result) {
+                    DebugLogger.w("GATT", "writeCharacteristic() failed synchronously");
+                    byte[] nextPacket = null;
+                    synchronized (writeQueue) {
+                        if (!writeQueue.isEmpty()) {
+                            nextPacket = writeQueue.poll();
+                        } else {
+                            isWritePending = false;
+                        }
+                    }
+                    if (nextPacket != null) {
+                        executeWrite(gatt, nextPacket);
+                    }
+                }
             } catch (SecurityException e) {
                 DebugLogger.e("GATT", "Permission denied for write", e);
+                synchronized (writeQueue) {
+                    isWritePending = false;
+                }
             }
         } else {
-            DebugLogger.e("GATT", "Cannot write: writeCharacteristic is null!");
+            DebugLogger.e("GATT", "Cannot write: writeCharacteristic or gatt is null!");
+            synchronized (writeQueue) {
+                isWritePending = false;
+            }
         }
     }
 

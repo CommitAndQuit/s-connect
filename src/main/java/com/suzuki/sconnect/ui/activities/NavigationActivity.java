@@ -340,40 +340,34 @@ public class NavigationActivity extends AppCompatActivity
         }
     }
 
-    private int mapTurnIconToDrawable(int turnIconId) {
-        if (turnIconId == SuzukiPacketBuilder.TurnIcon.NONE) {
-            return 0;
-        }
-
-        switch (turnIconId) {
-            case SuzukiPacketBuilder.TurnIcon.STRAIGHT:
-            case SuzukiPacketBuilder.TurnIcon.ICON_11:
-            case SuzukiPacketBuilder.TurnIcon.ICON_12:
-            case SuzukiPacketBuilder.TurnIcon.ICON_13:
-            case SuzukiPacketBuilder.TurnIcon.ICON_44:
-                return R.drawable.ic_nav_straight;
-
-            case SuzukiPacketBuilder.TurnIcon.TURN_LEFT:
-            case SuzukiPacketBuilder.TurnIcon.TURN_LEFT_2:
-            case SuzukiPacketBuilder.TurnIcon.SLIGHT_LEFT:
+    private int mapTurnIconToDrawable(int iconId) {
+        switch (iconId) {
+            case 1:
+            case 2:
+            case 3:
                 return R.drawable.ic_nav_turn_left;
-
-            case SuzukiPacketBuilder.TurnIcon.TURN_RIGHT:
-            case SuzukiPacketBuilder.TurnIcon.SLIGHT_RIGHT:
+            case 4:
+            case 5:
+            case 6:
                 return R.drawable.ic_nav_turn_right;
-
-            case SuzukiPacketBuilder.TurnIcon.U_TURN_LEFT:
-            case SuzukiPacketBuilder.TurnIcon.U_TURN_RIGHT:
+            case 7:
+            case 39:
                 return R.drawable.ic_nav_uturn;
-
-            case SuzukiPacketBuilder.TurnIcon.ROUNDABOUT:
-                return R.drawable.ic_nav_roundabout;
-
-            case SuzukiPacketBuilder.TurnIcon.DESTINATION:
+            case 8:
+                return R.drawable.ic_nav_straight;
+            case 9:
                 return R.drawable.ic_nav_destination;
-
+            case 20:
+            case 21:
+            case 22:
+            case 23:
+            case 24:
+            case 25:
+            case 26:
+            case 45:
+                return R.drawable.ic_nav_roundabout;
             default:
-                return 0;
+                return R.drawable.ic_nav_straight;
         }
     }
 

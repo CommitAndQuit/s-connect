@@ -75,76 +75,106 @@ public class NavigationSession {
         }
 
         LegStep currentStep = steps.get(currentStepIndex);
-        double distanceToStepEnd = 0;
+        double distanceToManeuver = 0.0;
+        LegStep upcomingStep = null;
+        int iconId;
+        String instruction;
 
-        Log.d(TAG, "updateNavigationState: Processing step " + currentStepIndex + " (" + currentStep.maneuver().type()
-                + ")");
+        if (currentStepIndex < steps.size() - 1) {
+            upcomingStep = steps.get(currentStepIndex + 1);
+            Point targetPoint = (upcomingStep.maneuver() != null) ? upcomingStep.maneuver().location() : null;
 
-        if (currentUserLocation != null) {
-            Point maneuverPoint = currentStep.maneuver().location();
-            if (maneuverPoint != null) {
+            if (currentUserLocation != null && targetPoint != null) {
                 float[] results = new float[1];
                 Location.distanceBetween(currentUserLocation.getLatitude(), currentUserLocation.getLongitude(),
-                        maneuverPoint.latitude(), maneuverPoint.longitude(), results);
-                distanceToStepEnd = results[0];
-
-                Log.d(TAG, String.format("Dist to maneuver: %.1fm", distanceToStepEnd));
+                        targetPoint.latitude(), targetPoint.longitude(), results);
+                distanceToManeuver = results[0];
+            } else {
+                distanceToManeuver = currentStep.distance();
             }
 
-            // Check if we arrived at step (e.g., within 30 meters)
-            if (distanceToStepEnd < 30) {
-                Log.d(TAG, "Arrived at step " + currentStepIndex + ", advancing...");
+            if (currentUserLocation != null && distanceToManeuver < 30) {
+                Log.d(TAG, "Approaching maneuver at step " + (currentStepIndex + 1) + " (<30m), advancing...");
                 currentStepIndex++;
-                if (currentStepIndex < steps.size()) {
-                    currentStep = steps.get(currentStepIndex);
-                    distanceToStepEnd = currentStep.distance();
-                    Log.d(TAG, "New step distance: " + distanceToStepEnd);
+                currentStep = steps.get(currentStepIndex);
+
+                if (currentStepIndex < steps.size() - 1) {
+                    upcomingStep = steps.get(currentStepIndex + 1);
+                    targetPoint = (upcomingStep.maneuver() != null) ? upcomingStep.maneuver().location() : null;
+                    if (currentUserLocation != null && targetPoint != null) {
+                        float[] results = new float[1];
+                        Location.distanceBetween(currentUserLocation.getLatitude(), currentUserLocation.getLongitude(),
+                                targetPoint.latitude(), targetPoint.longitude(), results);
+                        distanceToManeuver = results[0];
+                    } else {
+                        distanceToManeuver = currentStep.distance();
+                    }
                 } else {
-                    Log.d(TAG, "Destination reached (no more steps)");
-                    if (listener != null)
-                        listener.onDestinationReached();
-                    isNavigating = false;
-                    return;
+                    upcomingStep = null;
                 }
             }
-        } else {
-            distanceToStepEnd = currentStep.distance();
-            Log.d(TAG, "Initial state (no location): dist=" + distanceToStepEnd);
         }
 
-        double totalDistanceRemaining = distanceToStepEnd;
-        for (int i = currentStepIndex + 1; i < steps.size(); i++) {
-            Double d = steps.get(i).distance();
-            if (d != null) {
-                totalDistanceRemaining += d;
+        if (currentStepIndex == steps.size() - 1) {
+            // Final leg: target destination
+            Point targetPoint = (currentStep.maneuver() != null) ? currentStep.maneuver().location() : null;
+            if (currentUserLocation != null && targetPoint != null) {
+                float[] results = new float[1];
+                Location.distanceBetween(currentUserLocation.getLatitude(), currentUserLocation.getLongitude(),
+                        targetPoint.latitude(), targetPoint.longitude(), results);
+                distanceToManeuver = results[0];
+            } else {
+                distanceToManeuver = currentStep.distance();
+            }
+
+            iconId = SuzukiPacketBuilder.TurnIcon.DESTINATION;
+            instruction = (currentStep.maneuver() != null && currentStep.maneuver().instruction() != null)
+                    ? currentStep.maneuver().instruction() : "Arrive at destination";
+
+            if (currentUserLocation != null && distanceToManeuver < 30) {
+                Log.d(TAG, "Destination reached within 30m");
+                if (listener != null) {
+                    listener.onDestinationReached();
+                }
+                isNavigating = false;
+                return;
+            }
+        } else {
+            // Approaching upcomingStep
+            iconId = mapManeuverToIcon(upcomingStep);
+            instruction = (upcomingStep.maneuver() != null) ? upcomingStep.maneuver().instruction() : null;
+            if (instruction == null) {
+                instruction = upcomingStep.name();
+            }
+            if (instruction == null) {
+                instruction = "Continue";
             }
         }
 
-        int iconId = mapManeuverToIcon(currentStep);
-        String instruction = currentStep.maneuver().instruction();
+        double totalDistanceRemaining = distanceToManeuver;
+        for (int i = currentStepIndex + 1; i < steps.size(); i++) {
+            LegStep s = steps.get(i);
+            if (s != null) {
+                totalDistanceRemaining += s.distance();
+            }
+        }
 
-        if (instruction == null)
-            instruction = currentStep.name();
-        if (instruction == null)
-            instruction = "Turn";
-
-        // Calculate ETA
         String etaStr = calculateETA();
 
         if (listener != null) {
-            listener.onNavigationUpdate((int) distanceToStepEnd, (int) totalDistanceRemaining, iconId, instruction, etaStr);
+            listener.onNavigationUpdate((int) distanceToManeuver, (int) totalDistanceRemaining, iconId, instruction, etaStr);
         }
     }
 
     private String calculateETA() {
-        if (steps == null || currentStepIndex >= steps.size())
+        if (steps == null || steps.isEmpty() || currentStepIndex >= steps.size())
             return "1200PM";
 
         double remainingDurationSeconds = 0;
         for (int i = currentStepIndex; i < steps.size(); i++) {
-            Double d = steps.get(i).duration();
-            if (d != null) {
-                remainingDurationSeconds += d;
+            LegStep s = steps.get(i);
+            if (s != null) {
+                remainingDurationSeconds += s.duration();
             }
         }
 
@@ -158,7 +188,7 @@ public class NavigationSession {
         int minute = cal.get(java.util.Calendar.MINUTE);
         String ampm = cal.get(java.util.Calendar.AM_PM) == java.util.Calendar.AM ? "AM" : "PM";
 
-        return String.format("%02d%02d%s", hour, minute, ampm);
+        return String.format(java.util.Locale.US, "%02d%02d%s", hour, minute, ampm);
     }
 
     /**
@@ -169,26 +199,25 @@ public class NavigationSession {
      * JSON (`maneuver_id` field in the route response) and sends that integer
      * as the cluster icon byte at bArr[2] in the navigation packet.
      *
-     * Our previous implementation was incorrect — it computed an icon from the
-     * type+modifier strings, which produced wrong values (e.g., right when left).
-     *
      * Fallback: if `maneuverId()` is null (older API or missing), we fall back to
-     * a best-effort string mapping.
+     * string mapping.
      */
     private int mapManeuverToIcon(LegStep step) {
+        if (step == null) {
+            return SuzukiPacketBuilder.TurnIcon.STRAIGHT;
+        }
         com.mappls.sdk.services.api.directions.models.StepManeuver maneuver = step.maneuver();
         if (maneuver == null)
-            return SuzukiPacketBuilder.TurnIcon.NONE;
+            return SuzukiPacketBuilder.TurnIcon.STRAIGHT;
 
         String type = maneuver.type();
 
-        // PRIMARY: Use the official Mappls SDK maneuverId and remap it to Suzuki icon
-        // ID
+        // PRIMARY: Use the official Mappls SDK maneuverId and remap it to Suzuki icon ID
         Integer maneuverId = maneuver.maneuverId();
         if (maneuverId != null && maneuverId >= 0) {
             Log.d(TAG, "Using API maneuverId: " + maneuverId);
 
-            // Bug #4: Handle roundabout exit directional icons
+            // Handle roundabout exit directional icons
             if (type != null && (type.equalsIgnoreCase("roundabout") || type.equalsIgnoreCase("rotary"))) {
                 int roundaboutIcon = calculateRoundaboutIconId(step);
                 if (roundaboutIcon != SuzukiPacketBuilder.TurnIcon.NONE) {
@@ -196,7 +225,10 @@ public class NavigationSession {
                 }
             }
 
-            return SuzukiPacketBuilder.mapMapplsToClusterIcon(maneuverId);
+            int mapped = SuzukiPacketBuilder.mapMapplsToClusterIcon(maneuverId);
+            if (mapped != SuzukiPacketBuilder.TurnIcon.NONE) {
+                return mapped;
+            }
         }
 
         // FALLBACK: If maneuverId is not provided, use type+modifier strings
@@ -204,67 +236,71 @@ public class NavigationSession {
         Log.w(TAG, "maneuverId null, falling back to string mapping: type=" + type + " modifier=" + modifier);
 
         if (type == null)
-            return SuzukiPacketBuilder.TurnIcon.NONE;
+            return SuzukiPacketBuilder.TurnIcon.STRAIGHT;
 
-        switch (type.toLowerCase()) {
-            case "arrive":
-                return SuzukiPacketBuilder.TurnIcon.DESTINATION;
-            case "depart":
-            case "new name":
-            case "continue":
-                return SuzukiPacketBuilder.TurnIcon.STRAIGHT;
-            case "turn":
-            case "merge":
-            case "fork":
-            case "off ramp":
-            case "on ramp":
-            case "end of road":
-                if (modifier == null)
-                    return SuzukiPacketBuilder.TurnIcon.STRAIGHT;
-                modifier = modifier.toLowerCase();
-
-                // ORDER MATTERS: Specific modifiers must be checked before generic
-                // "left"/"right"
-                if (modifier.contains("slight left"))
-                    return SuzukiPacketBuilder.TurnIcon.SLIGHT_LEFT;
-                if (modifier.contains("sharp left"))
-                    return SuzukiPacketBuilder.TurnIcon.TURN_LEFT;
-                if (modifier.contains("left"))
-                    return SuzukiPacketBuilder.TurnIcon.TURN_LEFT;
-
-                if (modifier.contains("slight right"))
-                    return SuzukiPacketBuilder.TurnIcon.SLIGHT_RIGHT;
-                if (modifier.contains("sharp right"))
-                    return SuzukiPacketBuilder.TurnIcon.TURN_RIGHT;
-                if (modifier.contains("right"))
-                    return SuzukiPacketBuilder.TurnIcon.TURN_RIGHT;
-
-                if (modifier.contains("uturn"))
-                    return SuzukiPacketBuilder.TurnIcon.U_TURN_LEFT;
-                return SuzukiPacketBuilder.TurnIcon.STRAIGHT;
-            case "roundabout":
-            case "rotary":
-            case "exit roundabout":
-            case "roundabout turn":
-                return SuzukiPacketBuilder.TurnIcon.ROUNDABOUT;
-            default:
-                return SuzukiPacketBuilder.TurnIcon.STRAIGHT;
+        String typeLower = type.toLowerCase();
+        if (typeLower.contains("arrive")) {
+            return SuzukiPacketBuilder.TurnIcon.DESTINATION;
         }
+        if (typeLower.contains("depart") || typeLower.contains("new name") || typeLower.contains("continue")) {
+            return SuzukiPacketBuilder.TurnIcon.STRAIGHT;
+        }
+        if (typeLower.contains("roundabout") || typeLower.contains("rotary")) {
+            int roundaboutIcon = calculateRoundaboutIconId(step);
+            if (roundaboutIcon != SuzukiPacketBuilder.TurnIcon.NONE) {
+                return roundaboutIcon;
+            }
+            return SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_ENTER;
+        }
+
+        String checkStr = ((modifier != null ? modifier : "") + " " + typeLower).toLowerCase();
+        if (checkStr.contains("slight left")) {
+            return SuzukiPacketBuilder.TurnIcon.SLIGHT_LEFT;
+        }
+        if (checkStr.contains("sharp left")) {
+            return SuzukiPacketBuilder.TurnIcon.SHARP_LEFT;
+        }
+        if (checkStr.contains("left")) {
+            return SuzukiPacketBuilder.TurnIcon.TURN_LEFT;
+        }
+        if (checkStr.contains("slight right")) {
+            return SuzukiPacketBuilder.TurnIcon.SLIGHT_RIGHT;
+        }
+        if (checkStr.contains("sharp right")) {
+            return SuzukiPacketBuilder.TurnIcon.SHARP_RIGHT;
+        }
+        if (checkStr.contains("right")) {
+            return SuzukiPacketBuilder.TurnIcon.TURN_RIGHT;
+        }
+        if (checkStr.contains("uturn")) {
+            return SuzukiPacketBuilder.TurnIcon.U_TURN;
+        }
+
+        return SuzukiPacketBuilder.TurnIcon.STRAIGHT;
     }
 
     /**
      * Recalculates the roundabout icon ID based on the exit bearing angle.
      * Ported from decompiled mapping logic (c.I and c.u).
      */
-    private int calculateRoundaboutIconId(LegStep currentStep) {
-        if (steps == null || currentStepIndex + 1 >= steps.size()) {
+    private int calculateRoundaboutIconId(LegStep step) {
+        if (steps == null || step == null) {
             return SuzukiPacketBuilder.TurnIcon.NONE;
         }
 
-        LegStep nextStep = steps.get(currentStepIndex + 1);
-        int mapplsId = RoundaboutAngleCalculator.getManeuverId(currentStep, nextStep);
+        int index = steps.indexOf(step);
+        if (index == -1) {
+            index = currentStepIndex;
+        }
 
-        // 5. Remap to Suzuki cluster icon
+        if (index + 1 >= steps.size()) {
+            return SuzukiPacketBuilder.TurnIcon.NONE;
+        }
+
+        LegStep nextStep = steps.get(index + 1);
+        int mapplsId = RoundaboutAngleCalculator.getManeuverId(step, nextStep);
+
+        // Remap to Suzuki cluster icon
         return SuzukiPacketBuilder.mapMapplsToClusterIcon(mapplsId);
     }
 }
