@@ -1,6 +1,7 @@
 package com.suzuki.sconnect.ui.activities;
 
 import com.suzuki.sconnect.R;
+import com.suzuki.sconnect.notifications.NotificationAccessHelper;
 import com.suzuki.sconnect.ui.adapters.SearchResultAdapter;
 
 import android.app.ActivityOptions;
@@ -334,16 +335,31 @@ public class FullScreenMapActivity extends AppCompatActivity implements OnMapRea
     }
 
     private void startNavigation(LatLng destination) {
-        Intent intent = new Intent(this, RouteSelectionActivity.class);
-        LocationComponent locationComponent = mapplsMap.getLocationComponent();
-        if (locationComponent != null && locationComponent.getLastKnownLocation() != null) {
-            Location lastLocation = locationComponent.getLastKnownLocation();
-            intent.putExtra("origin_lat", lastLocation.getLatitude());
-            intent.putExtra("origin_lng", lastLocation.getLongitude());
+        if (!NotificationAccessHelper.isGranted(this)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Notification Access Needed")
+                    .setMessage("Enable Notification Access so S-Connect can mirror Google Maps turn-by-turn directions to your bike cluster.")
+                    .setPositiveButton("Open Settings", (d, w) -> NotificationAccessHelper.openSettings(this))
+                    .setNegativeButton("Open Maps Anyway", (d, w) -> launchGoogleMapsNavigation(destination))
+                    .show();
+            return;
         }
-        intent.putExtra("dest_lat", destination.getLatitude());
-        intent.putExtra("dest_lng", destination.getLongitude());
-        startActivity(intent);
+        launchGoogleMapsNavigation(destination);
+    }
+
+    private void launchGoogleMapsNavigation(LatLng destination) {
+        android.net.Uri gmmUri = android.net.Uri.parse(String.format(
+                java.util.Locale.US,
+                "google.navigation:q=%f,%f&mode=d",
+                destination.getLatitude(),
+                destination.getLongitude()));
+        Intent mapIntent = new Intent(Intent.ACTION_VIEW, gmmUri);
+        mapIntent.setPackage("com.google.android.apps.maps");
+        try {
+            startActivity(mapIntent);
+        } catch (android.content.ActivityNotFoundException e) {
+            Toast.makeText(this, "Google Maps app not installed", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void handleHomeButtonClick() {

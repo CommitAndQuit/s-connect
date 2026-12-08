@@ -55,6 +55,8 @@ public class BleConnectionService extends Service {
     public static final String ACTION_SEND_PACKET = "com.suzuki.sconnect.SEND_PACKET";
     public static final String EXTRA_PACKET = "packet_data";
 
+    public static volatile boolean isClusterReady = false;
+
     private BluetoothGatt bluetoothGatt;
     private SuzukiGattCallback gattCallback;
     private Handler heartbeatHandler = new Handler(Looper.getMainLooper());
@@ -185,6 +187,7 @@ public class BleConnectionService extends Service {
 
             @Override
             public void onDisconnected() {
+                isClusterReady = false;
                 updateNotification("Disconnected", "");
                 broadcastStateChange("DISCONNECTED");
                 stopHeartbeat();
@@ -203,9 +206,10 @@ public class BleConnectionService extends Service {
 
             @Override
             public void onReady() {
+                isClusterReady = true;
                 updateNotification("Ready", "Sending identification...");
-                broadcastStateChange("READY");
                 sendIdentificationPackets();
+                broadcastStateChange("READY");
             }
 
             @Override
@@ -597,6 +601,7 @@ public class BleConnectionService extends Service {
 
     @Override
     public void onDestroy() {
+        isClusterReady = false;
         super.onDestroy();
         DebugLogger.i("Service", "=== BLE Service Destroyed ===");
 

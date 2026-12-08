@@ -4,7 +4,10 @@ import com.suzuki.sconnect.BuildConfig;
 import com.suzuki.sconnect.R;
 import com.suzuki.sconnect.ble.BleConnectionService;
 import com.suzuki.sconnect.ble.SuzukiBleScanner;
+import com.suzuki.sconnect.notifications.NotificationAccessHelper;
+import com.suzuki.sconnect.services.NavigationService;
 import com.suzuki.sconnect.ui.adapters.DeviceAdapter;
+import com.suzuki.sconnect.utils.NavigationStateHolder;
 import com.suzuki.sconnect.utils.VehicleStateHolder;
 
 import android.Manifest;
@@ -75,6 +78,8 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     private TextView tvDeviceName, tvOdoValue, tvFuelValue, tvGearValue, tvTripAValue, tvTripBValue, tvSpeedValue;
     private TextView tvMileageValue;        // P3: live mileage
     private MaterialCardView cvDataCard;
+    private MaterialCardView cardNavMirror;
+    private TextView tvNavMirrorTitle, tvNavMirrorSubtitle;
     private ImageView ivBluetoothStatus;
     private View mapCard;
     private MapView mapView;
@@ -98,6 +103,9 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
             if (BleConnectionService.ACTION_STATE_CHANGE.equals(action)) {
                 String state = intent.getStringExtra("state");
                 updateConnectionUI(state);
+            } else if (NavigationService.ACTION_NAV_UPDATE.equals(action)
+                    || NavigationService.ACTION_NAV_ARRIVED.equals(action)) {
+                updateNavMirrorCard();
             } else if (BleConnectionService.ACTION_VEHICLE_DATA.equals(action)) {
                 int speed = intent.getIntExtra("speed", 0);
                 int odo = intent.getIntExtra("odometer", 0);
@@ -139,6 +147,9 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         tvSpeedValue = findViewById(R.id.tvSpeedValue);
         tvMileageValue = findViewById(R.id.tvMileageValue);      // P3
         cvDataCard = findViewById(R.id.cvDataCard);
+        cardNavMirror = findViewById(R.id.cardNavMirror);
+        tvNavMirrorTitle = findViewById(R.id.tvNavMirrorTitle);
+        tvNavMirrorSubtitle = findViewById(R.id.tvNavMirrorSubtitle);
         ivBluetoothStatus = findViewById(R.id.ivBluetoothStatus);
         mapCard = findViewById(R.id.mapCard);
         mapView = findViewById(R.id.map_view);
@@ -166,6 +177,14 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
 
         // Open vehicle details when data card is clicked
         cvDataCard.setOnClickListener(v -> openVehicleDetails());
+
+        cardNavMirror.setOnClickListener(v -> {
+            if (!NotificationAccessHelper.isGranted(this)) {
+                NotificationAccessHelper.openSettings(this);
+            } else {
+                startActivity(new Intent(this, NavigationActivity.class));
+            }
+        });
 
         // Setup scroll listener to open full-screen on scroll up
         setupScrollAnimation();
@@ -532,6 +551,8 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         IntentFilter filter = new IntentFilter();
         filter.addAction(BleConnectionService.ACTION_STATE_CHANGE);
         filter.addAction(BleConnectionService.ACTION_VEHICLE_DATA);
+        filter.addAction(NavigationService.ACTION_NAV_UPDATE);
+        filter.addAction(NavigationService.ACTION_NAV_ARRIVED);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(serviceReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
@@ -561,5 +582,28 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
 
         // Update map for connection status
         updateMapForConnectionStatus();
+        updateNavMirrorCard();
+    }
+
+    private void updateNavMirrorCard() {
+        if (tvNavMirrorTitle == null || tvNavMirrorSubtitle == null) {
+            return;
+        }
+        if (!NotificationAccessHelper.isGranted(this)) {
+            tvNavMirrorTitle.setText("Google Maps Mirror: Permission Needed");
+            tvNavMirrorSubtitle.setText("Tap to grant Notification Access for turn-by-turn cluster sync");
+            return;
+        }
+        NavigationStateHolder state = NavigationStateHolder.getInstance();
+        if (state.isNavigating() && state.getLastInstruction() != null && !state.getLastInstruction().isEmpty()) {
+            String distStr = state.getLastDistance() > 0
+                    ? String.format(java.util.Locale.US, "%dm · ", state.getLastDistance())
+                    : "";
+            tvNavMirrorTitle.setText("Google Maps Mirror Active");
+            tvNavMirrorSubtitle.setText(distStr + state.getLastInstruction());
+        } else {
+            tvNavMirrorTitle.setText("Google Maps Mirror Ready");
+            tvNavMirrorSubtitle.setText("Start navigation in Google Maps or tap to view status");
+        }
     }
 }

@@ -1,29 +1,88 @@
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/navigation_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/background_primary"
+    android:orientation="vertical"
+    android:padding="16dp"
     tools:context=".ui.activities.NavigationActivity">
 
-    <!-- Base 2D Map -->
-    <com.mappls.sdk.maps.MapView
-        android:id="@+id/map_view"
+    <RelativeLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="20dp">
 
-    <!-- Direction UI Container (Fragment overlays the map) -->
-    <FrameLayout
-        android:id="@+id/fragment_container"
+        <ImageButton
+            android:id="@+id/btn_back_nav"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_alignParentStart="true"
+            android:layout_centerVertical="true"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Back"
+            android:src="@drawable/ic_arrow_back"
+            app:tint="@color/text_primary" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_centerInParent="true"
+            android:text="Google Maps Mirror"
+            android:textColor="@color/text_primary"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+    </RelativeLayout>
+
+    <androidx.cardview.widget.CardView
+        android:id="@+id/permission_card"
+        style="@style/GlassCard"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="16dp"
+        android:backgroundTint="@color/background_secondary"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Notification Access Required"
+                android:textColor="@color/text_primary"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Allow S-Connect to read Google Maps navigation notifications. For sideloaded APKs on Android 13+, first enable 'Allow restricted settings' in App Info."
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btn_grant_notification_access"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Grant Notification Access" />
+        </LinearLayout>
+    </androidx.cardview.widget.CardView>
+
     <androidx.cardview.widget.CardView
         android:id="@+id/guidance_card"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_margin="16dp"
+        android:layout_marginBottom="16dp"
         android:visibility="gone"
-        app:cardBackgroundColor="#CC212121"
+        app:cardBackgroundColor="@color/background_secondary"
         app:cardCornerRadius="12dp"
         app:cardElevation="8dp">
 
@@ -38,15 +97,15 @@
                 android:layout_height="64dp"
                 android:layout_alignParentStart="true"
                 android:layout_centerVertical="true"
-                android:src="@android:drawable/ic_menu_directions"
+                android:src="@drawable/ic_nav_straight"
                 app:tint="@android:color/white" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_centerVertical="true"
-                android:layout_toEndOf="@id/maneuver_icon"
                 android:layout_toStartOf="@id/btn_stop_nav"
+                android:layout_toEndOf="@id/maneuver_icon"
                 android:orientation="vertical"
                 android:paddingStart="16dp"
                 android:paddingEnd="16dp">
@@ -55,10 +114,10 @@
                     android:id="@+id/tv_distance"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    tools:text="In 250 m"
                     android:textColor="@android:color/white"
                     android:textSize="22sp"
-                    android:textStyle="bold" />
+                    android:textStyle="bold"
+                    tools:text="In 150 m" />
 
                 <TextView
                     android:id="@+id/tv_instruction"
@@ -66,9 +125,18 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:maxLines="2"
-                    tools:text="Turn Right towards Indiranagar"
-                    android:textColor="#CCCCCC"
-                    android:textSize="16sp" />
+                    android:textColor="@color/text_secondary"
+                    android:textSize="16sp"
+                    tools:text="Turn right onto AECS Layout Main Rd" />
+
+                <TextView
+                    android:id="@+id/tv_eta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:textColor="@color/accent_blue_light"
+                    android:textSize="13sp"
+                    tools:text="2.6 km left · ETA 1153AM" />
             </LinearLayout>
 
             <ImageButton
@@ -78,24 +146,25 @@
                 android:layout_alignParentEnd="true"
                 android:layout_centerVertical="true"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:src="@android:drawable/ic_menu_close_clear_cancel"
+                android:contentDescription="Stop mirroring"
+                android:src="@drawable/ic_close"
                 app:tint="@android:color/white" />
-
         </RelativeLayout>
     </androidx.cardview.widget.CardView>
 
-    <!-- Re-center camera FAB -->
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/btn_recenter"
-        android:layout_width="wrap_content"
+    <TextView
+        android:id="@+id/tv_nav_status_hint"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom|end"
-        android:layout_margin="16dp"
-        android:layout_marginBottom="96dp"
-        android:contentDescription="Re-center map"
-        app:fabSize="mini"
-        app:srcCompat="@android:drawable/ic_menu_mylocation"
-        app:backgroundTint="#CC212121"
-        app:tint="@android:color/white" />
+        android:layout_marginBottom="20dp"
+        android:text="Start navigation in Google Maps. Turn-by-turn directions will mirror automatically to your bike cluster."
+        android:textColor="@color/text_secondary"
+        android:textSize="15sp" />
 
-</FrameLayout>
+    <Button
+        android:id="@+id/btn_open_google_maps"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Open Google Maps" />
+
+</LinearLayout>

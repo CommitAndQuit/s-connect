@@ -10,11 +10,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
-import android.location.Location;
-import android.location.LocationListener;
 import android.location.LocationManager;
 import android.os.Build;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -22,65 +19,57 @@ import android.provider.Settings;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
-import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 
-import com.mappls.sdk.geojson.Point;
-import com.mappls.sdk.maps.geometry.LatLng;
-import com.mappls.sdk.services.api.directions.models.DirectionsResponse;
-import com.mappls.sdk.services.api.directions.models.DirectionsRoute;
 import com.suzuki.sconnect.R;
 import com.suzuki.sconnect.ble.BleConnectionService;
 import com.suzuki.sconnect.ble.protocol.SuzukiPacketBuilder;
 import com.suzuki.sconnect.data.model.TripRecord;
 import com.suzuki.sconnect.ui.activities.NavigationActivity;
-import com.suzuki.sconnect.utils.MapplsRouteManager;
-import com.suzuki.sconnect.utils.NavigationSession;
 import com.suzuki.sconnect.utils.NavigationStateHolder;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 import io.realm.Realm;
 
-public class NavigationService extends Service implements NavigationSession.NavigationUpdateListener {
+/**
+ * Foreground service that streams Google Maps notification turn-by-turn data to the bike cluster
+ * and records trip metrics.
+ */
+public class NavigationService extends Service {
 
     private static final String TAG = "NavigationService";
     private static final String CHANNEL_ID = "NavigationServiceChannel";
     private static final int NOTIFICATION_ID = 101;
 
+    public static final String ACTION_GMAPS_NAV_UPDATE = "com.suzuki.sconnect.ACTION_GMAPS_NAV_UPDATE";
+    public static final String ACTION_GMAPS_NAV_STOP = "com.suzuki.sconnect.ACTION_GMAPS_NAV_STOP";
+
     public static final String ACTION_NAV_UPDATE = "com.suzuki.sconnect.ACTION_NAV_UPDATE";
     public static final String ACTION_NAV_ARRIVED = "com.suzuki.sconnect.ACTION_NAV_ARRIVED";
-    public static final String ACTION_NAV_REROUTING = "com.suzuki.sconnect.ACTION_NAV_REROUTING";
-    public static final String ACTION_NAV_NEW_ROUTE = "com.suzuki.sconnect.ACTION_NAV_NEW_ROUTE";
 
-    // Broadcast Extras
     public static final String EXTRA_DISTANCE = "distance";
+    public static final String EXTRA_REMAINING_DISTANCE = "remainingDistance";
     public static final String EXTRA_TURN_ICON = "turnIcon";
     public static final String EXTRA_INSTRUCTION = "instruction";
     public static final String EXTRA_ETA = "eta";
+    public static final String EXTRA_REROUTING = "rerouting";
+
+    private static volatile boolean running = false;
 
     private LocationManager locationManager;
-    private LocationListener locationListener;
-    private NavigationSession navigationSession;
-    private MapplsRouteManager routeManager;
-    private DirectionsRoute activeRoute;
+    private NotificationManager notificationManager;
 
-    // Route off-route detection
-    private List<LatLng> cachedRoutePoints = null;
-    private boolean isRerouting = false;
-    private static final int REROUTE_THRESHOLD_METERS = 75;
-
-    // Cluster Packet state
     private final Handler clusterHandler = new Handler(Looper.getMainLooper());
     private static final long CLUSTER_INTERVAL_MS = 200;
     private boolean isNavigationStarted = false;
-    private int lastDistance = -1;
-    private int lastTotalDistance = -1;
-    private int lastTurnIcon = -1;
+    private boolean isRerouting = false;
+    private int lastDistance = 0;
+    private int lastRemainingDistance = 0;
+    private int lastTurnIcon = SuzukiPacketBuilder.TurnIcon.NONE;
     private String lastEtaStr = "1200PM";
-    private String lastInstruction = "Drive safe";
+    private String lastInstruction = "Waiting for Google Maps";
 
     // Trip Recording
     private Realm realm;
@@ -90,45 +79,47 @@ public class NavigationService extends Service implements NavigationSession.Navi
     private double tripTotalSpeedSum = 0;
     private int tripSpeedSamples = 0;
 
-    private NotificationManager notificationManager;
-
     private final BroadcastReceiver vehicleDataReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             int speed = intent.getIntExtra("speed", 0);
             int odometer = intent.getIntExtra("odometer", -1);
 
-            if (speed > tripTopSpeedKmh) tripTopSpeedKmh = speed;
-
+            if (speed > tripTopSpeedKmh) {
+                tripTopSpeedKmh = speed;
+            }
             if (speed > 0) {
                 tripTotalSpeedSum += speed;
                 tripSpeedSamples++;
             }
-
             if (tripStartOdometer == -1 && odometer > 0) {
                 tripStartOdometer = odometer;
             }
-
-            if (tripStartOdometer >= 0 && odometer > tripStartOdometer && currentTripId != null) {
+            if (tripStartOdometer >= 0 && odometer > tripStartOdometer && currentTripId != null && realm != null && !realm.isClosed()) {
                 float distKm = odometer - tripStartOdometer;
                 realm.executeTransactionAsync(r -> {
                     TripRecord t = r.where(TripRecord.class).equalTo("id", currentTripId).findFirst();
-                    if (t != null) t.setDistanceKm(distKm);
+                    if (t != null) {
+                        t.setDistanceKm(distKm);
+                    }
                 });
             }
         }
     };
 
+    public static boolean isRunning() {
+        return running;
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
         Log.d(TAG, "NavigationService created");
+        running = true;
         createNotificationChannel();
         notificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-
+        locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         realm = Realm.getDefaultInstance();
-        navigationSession = new NavigationSession();
-        routeManager = new MapplsRouteManager();
 
         IntentFilter filter = new IntentFilter(BleConnectionService.ACTION_VEHICLE_DATA);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -136,199 +127,105 @@ public class NavigationService extends Service implements NavigationSession.Navi
         } else {
             registerReceiver(vehicleDataReceiver, filter);
         }
-
-        setupLocationUpdates();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && "STOP_NAVIGATION".equals(intent.getAction())) {
-            finalizeTripRecording(false);
-            stopSelf();
+        String action = intent != null ? intent.getAction() : null;
+        if ("STOP_NAVIGATION".equals(action) || ACTION_GMAPS_NAV_STOP.equals(action)) {
+            stopAndExitCluster();
             return START_NOT_STICKY;
         }
 
-        activeRoute = NavigationStateHolder.getInstance().getCurrentRoute();
-
-        if (activeRoute == null) {
-            Log.e(TAG, "No route found in NavigationStateHolder! Stopping service.");
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-
-        startForeground(NOTIFICATION_ID, buildNotification("Starting Navigation..."));
-        startNavigation(activeRoute);
-
-        return START_STICKY;
-    }
-
-    private void startNavigation(DirectionsRoute route) {
-        isNavigationStarted = true;
-        cacheRoutePoints(route);
-        navigationSession.startSession(route, this);
-
-        clusterHandler.post(clusterRunnable);
-        sendIdentificationPacket();
-
-        String origin = NavigationStateHolder.getInstance().getOriginName();
-        String destination = NavigationStateHolder.getInstance().getDestinationName();
-        startTripRecording(origin, destination);
-        
-        Intent brIntent = new Intent(ACTION_NAV_NEW_ROUTE);
-        sendBroadcast(brIntent);
-    }
-
-    private void setupLocationUpdates() {
-        locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
-        locationListener = new LocationListener() {
-            @Override
-            public void onLocationChanged(Location location) {
-                if (navigationSession != null) {
-                    navigationSession.onLocationChanged(location);
-                }
-                if (activeRoute != null && !isRerouting) {
-                    checkForOffRoute(location);
-                }
-            }
-            @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
-            @Override public void onProviderEnabled(String provider) {}
-            @Override public void onProviderDisabled(String provider) {}
-        };
-
-        try {
-            if (ActivityCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 10, locationListener);
-            }
-        } catch (SecurityException e) {
-            Log.e(TAG, "Location permission missing", e);
-        }
-    }
-
-    private void cacheRoutePoints(DirectionsRoute route) {
-        String encoded = route.geometry();
-        if (encoded != null && !encoded.isEmpty()) {
-            cachedRoutePoints = decodePolyline(encoded);
+        if (intent != null && intent.hasExtra(EXTRA_INSTRUCTION)) {
+            lastDistance = intent.getIntExtra(EXTRA_DISTANCE, 0);
+            lastRemainingDistance = intent.getIntExtra(EXTRA_REMAINING_DISTANCE, lastDistance);
+            lastTurnIcon = intent.getIntExtra(EXTRA_TURN_ICON, SuzukiPacketBuilder.TurnIcon.NONE);
+            lastInstruction = intent.getStringExtra(EXTRA_INSTRUCTION);
+            lastEtaStr = intent.getStringExtra(EXTRA_ETA);
+            isRerouting = intent.getBooleanExtra(EXTRA_REROUTING, false);
         } else {
-            cachedRoutePoints = new ArrayList<>();
-        }
-    }
-
-    private void checkForOffRoute(Location location) {
-        if (cachedRoutePoints == null || cachedRoutePoints.isEmpty()) return;
-
-        double minDist = Double.MAX_VALUE;
-        for (LatLng p : cachedRoutePoints) {
-            float[] results = new float[1];
-            Location.distanceBetween(location.getLatitude(), location.getLongitude(), p.getLatitude(), p.getLongitude(), results);
-            if (results[0] < minDist) minDist = results[0];
-            if (minDist < REROUTE_THRESHOLD_METERS / 2.0) break;
-        }
-
-        if (minDist > REROUTE_THRESHOLD_METERS) {
-            triggerReroute(location);
-        }
-    }
-
-    private void triggerReroute(Location location) {
-        if (isRerouting) return;
-        isRerouting = true;
-        Log.i(TAG, "Off route detected! Rerouting...");
-        
-        Intent intent = new Intent(ACTION_NAV_REROUTING);
-        sendBroadcast(intent);
-
-        Point origin = Point.fromLngLat(location.getLongitude(), location.getLatitude());
-        Point destPoint = getDestinationPoint(activeRoute);
-        if (destPoint == null) {
-            isRerouting = false;
-            return;
-        }
-
-        routeManager.fetchRoute(origin, destPoint, new MapplsRouteManager.RouteCallback() {
-            @Override
-            public void onRouteSuccess(DirectionsResponse response) {
-                activeRoute = response.routes().get(0);
-                NavigationStateHolder.getInstance().setCurrentRoute(activeRoute);
-                cacheRoutePoints(activeRoute);
-                navigationSession.startSession(activeRoute, NavigationService.this);
-                isRerouting = false;
-                Log.i(TAG, "Reroute successful.");
-
-                Intent brIntent = new Intent(ACTION_NAV_NEW_ROUTE);
-                sendBroadcast(brIntent);
+            NavigationStateHolder state = NavigationStateHolder.getInstance();
+            if (!state.isNavigating()) {
+                Log.w(TAG, "No active Google Maps navigation state; stopping service.");
+                stopSelf();
+                return START_NOT_STICKY;
             }
+            lastDistance = Math.max(0, state.getLastDistance());
+            lastRemainingDistance = state.getLastRemainingDistance();
+            lastTurnIcon = state.getLastTurnIcon();
+            lastInstruction = state.getLastInstruction();
+            lastEtaStr = state.getLastEta();
+            isRerouting = state.isRerouting();
+        }
 
-            @Override
-            public void onRouteStringError(String error) {
-                isRerouting = false;
-                Log.e(TAG, "Reroute failed: " + error);
-            }
-        });
+        if (!isNavigationStarted) {
+            isNavigationStarted = true;
+            startForeground(NOTIFICATION_ID, buildNotification(formatNotificationText()));
+            sendIdentificationPacket();
+            clusterHandler.post(clusterRunnable);
+            startTripRecording("Google Maps", "Navigation");
+        } else {
+            updateNotification();
+        }
+
+        return START_NOT_STICKY;
     }
 
-    private Point getDestinationPoint(DirectionsRoute route) {
-        if (route == null || route.legs() == null || route.legs().isEmpty()) return null;
-        if (route.legs().get(0).steps() == null || route.legs().get(0).steps().isEmpty()) return null;
-        int lastIndex = route.legs().get(0).steps().size() - 1;
-        return route.legs().get(0).steps().get(lastIndex).maneuver().location();
-    }
+    private void stopAndExitCluster() {
+        isNavigationStarted = false;
+        clusterHandler.removeCallbacks(clusterRunnable);
 
-    @Override
-    public void onNavigationUpdate(int distanceMeters, int totalDistanceRemaining, int turnIconId, String instruction, String etaStr) {
-        lastDistance = distanceMeters;
-        lastTotalDistance = totalDistanceRemaining;
-        lastTurnIcon = turnIconId;
-        lastInstruction = instruction;
-        lastEtaStr = etaStr;
+        if (BleConnectionService.isClusterReady) {
+            SharedPreferences prefs = getSharedPreferences("SConnectPrefs", MODE_PRIVATE);
+            boolean usesImg = prefs.getBoolean("usesInvertedChecksum", false);
+            byte[] exitPacket = SuzukiPacketBuilder.buildNavigationPacket(
+                    0, 0, SuzukiPacketBuilder.TurnIcon.NONE, lastEtaStr, "5", false, usesImg);
+            sendBlePacket(exitPacket);
+        }
 
-        NavigationStateHolder.getInstance().setNavigationUpdate(distanceMeters, turnIconId, instruction);
-
-        Intent intent = new Intent(ACTION_NAV_UPDATE);
-        intent.putExtra(EXTRA_DISTANCE, distanceMeters);
-        intent.putExtra(EXTRA_TURN_ICON, turnIconId);
-        intent.putExtra(EXTRA_INSTRUCTION, instruction);
-        intent.putExtra(EXTRA_ETA, etaStr);
-        sendBroadcast(intent);
-
-        updateNotification(instruction, distanceMeters);
-    }
-
-    @Override
-    public void onDestinationReached() {
-        Log.d(TAG, "Destination reached!");
-        finalizeTripRecording(true);
-        Intent intent = new Intent(ACTION_NAV_ARRIVED);
-        sendBroadcast(intent);
+        finalizeTripRecording();
+        Intent arrivedIntent = new Intent(ACTION_NAV_ARRIVED);
+        arrivedIntent.setPackage(getPackageName());
+        sendBroadcast(arrivedIntent);
         stopSelf();
     }
 
     private final Runnable clusterRunnable = new Runnable() {
         @Override
         public void run() {
-            if (!isNavigationStarted) return;
+            if (!isNavigationStarted || !BleConnectionService.isClusterReady) {
+                return;
+            }
 
             SharedPreferences prefs = getSharedPreferences("SConnectPrefs", MODE_PRIVATE);
             boolean usesImg = prefs.getBoolean("usesInvertedChecksum", false);
 
-            boolean airplaneMode = Settings.System.getInt(getContentResolver(), Settings.Global.AIRPLANE_MODE_ON, 0) == 1;
-            boolean hasGps = locationManager != null && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);
+            boolean airplaneMode = Settings.System.getInt(
+                    getContentResolver(), Settings.Global.AIRPLANE_MODE_ON, 0) == 1;
+            boolean hasGps = locationManager != null
+                    && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);
 
             String statusCode;
-            if (airplaneMode) statusCode = "0";
-            else if (isRerouting) statusCode = "2";
-            else if (!hasGps) statusCode = "4";
-            else statusCode = "1";
+            if (airplaneMode) {
+                statusCode = "0";
+            } else if (isRerouting) {
+                statusCode = "2";
+            } else if (!hasGps) {
+                statusCode = "4";
+            } else {
+                statusCode = "1";
+            }
 
             byte[] packet = SuzukiPacketBuilder.buildNavigationPacket(
-                    lastDistance != -1 ? lastDistance : 0,
-                    lastTotalDistance != -1 ? lastTotalDistance : 0,
-                    lastTurnIcon != -1 ? lastTurnIcon : 46,
-                    lastEtaStr, statusCode, usesImg);
-
-            Intent intent = new Intent(BleConnectionService.ACTION_SEND_PACKET);
-            intent.setPackage(getPackageName());
-            intent.putExtra(BleConnectionService.EXTRA_PACKET, packet);
-            sendBroadcast(intent);
+                    Math.max(0, lastDistance),
+                    Math.max(0, lastRemainingDistance),
+                    lastTurnIcon,
+                    lastEtaStr,
+                    statusCode,
+                    true,
+                    usesImg);
+            sendBlePacket(packet);
 
             clusterHandler.postDelayed(this, CLUSTER_INTERVAL_MS);
         }
@@ -340,6 +237,10 @@ public class NavigationService extends Service implements NavigationSession.Navi
         String userName = prefs.getString("user_name", "USER");
 
         byte[] packet = SuzukiPacketBuilder.buildIdentificationPacket(userName, false, usesImg);
+        sendBlePacket(packet);
+    }
+
+    private void sendBlePacket(byte[] packet) {
         Intent intent = new Intent(BleConnectionService.ACTION_SEND_PACKET);
         intent.setPackage(getPackageName());
         intent.putExtra(BleConnectionService.EXTRA_PACKET, packet);
@@ -353,21 +254,20 @@ public class NavigationService extends Service implements NavigationSession.Navi
         tripSpeedSamples = 0;
         currentTripId = UUID.randomUUID().toString();
         long now = System.currentTimeMillis();
-        
-        final String fOrigin = (originName == null) ? "Start" : originName;
-        final String fDest = (destName == null) ? "Destination" : destName;
 
         realm.executeTransactionAsync(r -> {
             TripRecord trip = r.createObject(TripRecord.class, currentTripId);
             trip.setStartTimeMs(now);
-            trip.setStartPlaceName(fOrigin);
-            trip.setEndPlaceName(fDest);
+            trip.setStartPlaceName(originName);
+            trip.setEndPlaceName(destName);
             trip.setStatus("IN_PROGRESS");
         });
     }
 
-    private void finalizeTripRecording(boolean destinationReached) {
-        if (currentTripId == null) return;
+    private void finalizeTripRecording() {
+        if (currentTripId == null || realm == null || realm.isClosed()) {
+            return;
+        }
         final String tripId = currentTripId;
         currentTripId = null;
 
@@ -394,8 +294,7 @@ public class NavigationService extends Service implements NavigationSession.Navi
             NotificationChannel serviceChannel = new NotificationChannel(
                     CHANNEL_ID,
                     "Navigation Service Channel",
-                    NotificationManager.IMPORTANCE_LOW
-            );
+                    NotificationManager.IMPORTANCE_LOW);
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) {
                 manager.createNotificationChannel(serviceChannel);
@@ -409,81 +308,51 @@ public class NavigationService extends Service implements NavigationSession.Navi
         PendingIntent pendingIntent = PendingIntent.getActivity(this,
                 0, notificationIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        // Stop Action
         Intent stopIntent = new Intent(this, NavigationService.class);
-        stopIntent.setAction("STOP_NAVIGATION");
-        PendingIntent stopPendingIntent = PendingIntent.getService(this, 1, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        stopIntent.setAction(ACTION_GMAPS_NAV_STOP);
+        PendingIntent stopPendingIntent = PendingIntent.getService(this, 1, stopIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("SConnect Navigation")
+                .setContentTitle("SConnect Navigation Mirror")
                 .setContentText(text)
-                .setSmallIcon(R.drawable.ic_location_pin) // Using valid drawable
+                .setSmallIcon(R.drawable.ic_location_pin)
                 .setContentIntent(pendingIntent)
                 .addAction(android.R.drawable.ic_delete, "Stop", stopPendingIntent)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .build();
     }
 
-    private void updateNotification(String instruction, int distance) {
-        String text = instruction + " in " + distance + "m";
-        Notification notification = buildNotification(text);
-        if (notificationManager != null) {
-            notificationManager.notify(NOTIFICATION_ID, notification);
+    private String formatNotificationText() {
+        String instr = (lastInstruction == null || lastInstruction.isEmpty())
+                ? "Google Maps Active" : lastInstruction;
+        if (lastDistance > 0) {
+            return String.format(Locale.US, "%s (%dm)", instr, lastDistance);
         }
+        return instr;
     }
 
-    private List<LatLng> decodePolyline(String encoded) {
-        List<LatLng> poly = new ArrayList<>();
-        int index = 0, len = encoded.length();
-        int lat = 0, lng = 0;
-        try {
-            while (index < len) {
-                int b, shift = 0, result = 0;
-                do {
-                    b = encoded.charAt(index++) - 63;
-                    result |= (b & 0x1f) << shift;
-                    shift += 5;
-                } while (b >= 0x20);
-                int dlat = ((result & 1) != 0 ? ~(result >> 1) : (result >> 1));
-                lat += dlat;
-
-                shift = 0;
-                result = 0;
-                do {
-                    b = encoded.charAt(index++) - 63;
-                    result |= (b & 0x1f) << shift;
-                    shift += 5;
-                } while (b >= 0x20);
-                int dlng = ((result & 1) != 0 ? ~(result >> 1) : (result >> 1));
-                lng += dlng;
-
-                poly.add(new LatLng((double) lat / 1E6, (double) lng / 1E6));
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Error decoding polyline", e);
+    private void updateNotification() {
+        if (notificationManager != null) {
+            notificationManager.notify(NOTIFICATION_ID, buildNotification(formatNotificationText()));
         }
-        return poly;
     }
 
     @Override
     public void onDestroy() {
-        super.onDestroy();
-        Log.d(TAG, "NavigationService destroyed");
+        running = false;
         isNavigationStarted = false;
         clusterHandler.removeCallbacks(clusterRunnable);
-        if (locationManager != null && locationListener != null) {
-            locationManager.removeUpdates(locationListener);
-        }
-        if (navigationSession != null) {
-            navigationSession.stopSession();
-        }
+        finalizeTripRecording();
         try {
             unregisterReceiver(vehicleDataReceiver);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        }
         if (realm != null && !realm.isClosed()) {
             realm.close();
         }
-        NavigationStateHolder.getInstance().clear();
+        super.onDestroy();
+        Log.d(TAG, "NavigationService destroyed");
     }
 
     @Nullable

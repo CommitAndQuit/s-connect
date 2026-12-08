@@ -66,6 +66,13 @@ public class SuzukiPacketBuilderTest {
     }
 
     @Test
+    public void testBuildNavigationPacket_inactiveExitStatus() {
+        byte[] packet = SuzukiPacketBuilder.buildNavigationPacket(0, 0, 46, "1200PM", "5", false, false);
+        assertEquals('5', packet[23]);
+        assertEquals('0', packet[24]);
+    }
+
+    @Test
     public void testMapMapplsToClusterIcon() {
         assertEquals(1, SuzukiPacketBuilder.mapMapplsToClusterIcon(0));
         assertEquals(4, SuzukiPacketBuilder.mapMapplsToClusterIcon(3));

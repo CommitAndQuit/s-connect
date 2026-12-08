@@ -1,16 +1,18 @@
 package com.suzuki.sconnect.utils;
 
-import com.mappls.sdk.services.api.directions.models.DirectionsRoute;
-
+/**
+ * Holds live navigation state mirrored from Google Maps notifications.
+ */
 public class NavigationStateHolder {
     private static NavigationStateHolder instance;
-    private DirectionsRoute currentRoute;
-    private String destinationName;
-    private String originName;
-    
+
+    private boolean isNavigating = false;
+    private boolean isRerouting = false;
     private int lastDistance = -1;
+    private int lastRemainingDistance = 0;
     private int lastTurnIcon = 46;
     private String lastInstruction = "";
+    private String lastEta = "1200PM";
 
     private NavigationStateHolder() {
     }
@@ -22,43 +24,52 @@ public class NavigationStateHolder {
         return instance;
     }
 
-    public void setCurrentRoute(DirectionsRoute route) {
-        this.currentRoute = route;
-    }
-
-    public DirectionsRoute getCurrentRoute() {
-        return currentRoute;
-    }
-
-    public void setOriginDestinationNames(String origin, String destination) {
-        this.originName = origin;
-        this.destinationName = destination;
-    }
-
-    public String getOriginName() {
-        return originName;
-    }
-
-    public String getDestinationName() {
-        return destinationName;
-    }
-
-    public void setNavigationUpdate(int distance, int turnIcon, String instruction) {
+    public synchronized void setNavigationUpdate(int distance, int remainingDistance, int turnIcon,
+            String instruction, String eta, boolean rerouting) {
+        this.isNavigating = true;
+        this.isRerouting = rerouting;
         this.lastDistance = distance;
+        this.lastRemainingDistance = remainingDistance;
         this.lastTurnIcon = turnIcon;
-        this.lastInstruction = instruction;
+        this.lastInstruction = instruction != null ? instruction : "";
+        this.lastEta = eta != null ? eta : "1200PM";
     }
 
-    public int getLastDistance() { return lastDistance; }
-    public int getLastTurnIcon() { return lastTurnIcon; }
-    public String getLastInstruction() { return lastInstruction; }
+    public synchronized boolean isNavigating() {
+        return isNavigating;
+    }
 
-    public void clear() {
-        currentRoute = null;
-        originName = null;
-        destinationName = null;
+    public synchronized boolean isRerouting() {
+        return isRerouting;
+    }
+
+    public synchronized int getLastDistance() {
+        return lastDistance;
+    }
+
+    public synchronized int getLastRemainingDistance() {
+        return lastRemainingDistance;
+    }
+
+    public synchronized int getLastTurnIcon() {
+        return lastTurnIcon;
+    }
+
+    public synchronized String getLastInstruction() {
+        return lastInstruction;
+    }
+
+    public synchronized String getLastEta() {
+        return lastEta;
+    }
+
+    public synchronized void clear() {
+        isNavigating = false;
+        isRerouting = false;
         lastDistance = -1;
+        lastRemainingDistance = 0;
         lastTurnIcon = 46;
         lastInstruction = "";
+        lastEta = "1200PM";
     }
 }

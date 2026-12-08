@@ -64,3 +64,6 @@ app/build/
 *.tmp
 *.bak
 dummy.keystore
+suzuki.xapk
+.codegraph/
+.projectmem/

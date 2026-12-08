@@ -19,6 +19,7 @@
     <!-- Foreground Service -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
     
     <!-- For persistent connection -->
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
@@ -58,13 +59,7 @@
             android:name=".services.NavigationService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="location"/>
-
-        <activity
-            android:name=".ui.activities.RouteSelectionActivity"
-            android:exported="false"
-            android:screenOrientation="portrait"
-            android:theme="@style/AppTheme" />
+            android:foregroundServiceType="connectedDevice"/>
 
         <activity
             android:name=".ui.activities.SettingsActivity"

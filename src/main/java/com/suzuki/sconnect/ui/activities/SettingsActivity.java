@@ -2,6 +2,7 @@ package com.suzuki.sconnect.ui.activities;
 
 import com.suzuki.sconnect.R;
 import com.suzuki.sconnect.ble.BleConnectionService;
+import com.suzuki.sconnect.notifications.NotificationAccessHelper;
 
 import android.content.Intent;
 import android.os.Bundle;
@@ -38,10 +39,7 @@ public class SettingsActivity extends AppCompatActivity {
         btnBack.setOnClickListener(v -> finish());
 
         // Notification Access Toggle
-        switchNotifications.setOnClickListener(v -> {
-            Intent intent = new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS");
-            startActivity(intent);
-        });
+        switchNotifications.setOnClickListener(v -> NotificationAccessHelper.openSettings(this));
 
         // Load existing username if any
         String savedUser = getSharedPreferences("SConnectPrefs", MODE_PRIVATE).getString("user_name", "USER");
@@ -88,11 +86,6 @@ public class SettingsActivity extends AppCompatActivity {
         if (switchNotifications == null)
             return;
 
-        String packageName = getPackageName();
-        String flat = android.provider.Settings.Secure.getString(getContentResolver(),
-                "enabled_notification_listeners");
-        boolean enabled = flat != null && flat.contains(packageName);
-
-        switchNotifications.setChecked(enabled);
+        switchNotifications.setChecked(NotificationAccessHelper.isGranted(this));
     }
 }

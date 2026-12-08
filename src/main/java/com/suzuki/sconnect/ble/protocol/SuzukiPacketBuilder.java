@@ -723,8 +723,13 @@ public class SuzukiPacketBuilder {
      */
     public static byte[] buildNavigationPacket(int distanceMeters, int totalDistanceRemaining, int turnIconId, String etaStr, String statusCode,
             boolean usesInvertedChecksum) {
+        return buildNavigationPacket(distanceMeters, totalDistanceRemaining, turnIconId, etaStr, statusCode, true, usesInvertedChecksum);
+    }
+
+    public static byte[] buildNavigationPacket(int distanceMeters, int totalDistanceRemaining, int turnIconId, String etaStr, String statusCode,
+            boolean isActive, boolean usesInvertedChecksum) {
         DebugLogger.d("PacketBuilder", "Building ?1 packet: Dist=" + distanceMeters + "m, TotalDist=" + totalDistanceRemaining + "m, Icon=" + turnIconId + ", ETA="
-                + etaStr + ", Status=" + statusCode);
+                + etaStr + ", Status=" + statusCode + ", Active=" + isActive);
 
         byte[] packet = new byte[PACKET_SIZE];
         try {
@@ -744,7 +749,7 @@ public class SuzukiPacketBuilder {
             }
 
             String status1 = statusCode != null ? statusCode : "1";
-            String status2 = "1"; // Active
+            String status2 = isActive ? "1" : "0";
 
             // 2. Build base string (30 chars)
             // Indices: 0123 4567 8 901234 567 8901 2 3 4 567 8 9
