@@ -1,24 +1,36 @@
 package com.suzuki.sconnect.notifications;
 
+import android.Manifest;
 import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Parcelable;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 
+import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
+
 import com.suzuki.sconnect.ble.BleConnectionService;
 import com.suzuki.sconnect.ble.protocol.SuzukiPacketBuilder;
+import com.suzuki.sconnect.data.FuelRefillRepository;
 import com.suzuki.sconnect.services.NavigationService;
+import com.suzuki.sconnect.ui.activities.FuelEconomyActivity;
 import com.suzuki.sconnect.utils.DebugLogger;
 import com.suzuki.sconnect.utils.NavigationStateHolder;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -28,6 +40,8 @@ import java.util.Set;
 public class AppNotificationService extends NotificationListenerService {
 
     private static final String TAG = "NotificationService";
+    private static final String FUEL_CHANNEL_ID = "fuel_refill_channel";
+    private static final int FUEL_NOTIFICATION_ID = 4201;
 
     private static final Set<String> ALLOWED_PACKAGES = new HashSet<>(Arrays.asList(
             "com.whatsapp",
@@ -88,7 +102,9 @@ public class AppNotificationService extends NotificationListenerService {
             return;
         }
 
-        if (!ALLOWED_PACKAGES.contains(packageName)) {
+        boolean isAllowedMessaging = ALLOWED_PACKAGES.contains(packageName);
+        boolean isHpPayApp = HpPayNotificationParser.isHpPayPackage(packageName);
+        if (!isAllowedMessaging && !isHpPayApp) {
             return;
         }
 
@@ -97,14 +113,23 @@ public class AppNotificationService extends NotificationListenerService {
             return;
         }
 
-        // Ignore ongoing/permanent notifications for messaging apps
-        if ((notification.flags & Notification.FLAG_ONGOING_EVENT) != 0) {
+        // Ignore ongoing/permanent and group summary notifications
+        if ((notification.flags & Notification.FLAG_ONGOING_EVENT) != 0
+                || (notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0) {
             return;
         }
 
         Bundle extras = notification.extras != null ? notification.extras : Bundle.EMPTY;
-        String title = extras.getString(Notification.EXTRA_TITLE);
-        String text = extras.getString(Notification.EXTRA_TEXT);
+        String title = charSeqToString(extras.getCharSequence(Notification.EXTRA_TITLE));
+        String body = extractBestNotificationBody(extras);
+
+        handleHpPayNotification(packageName, title, body, sbn.getPostTime());
+
+        if (!isAllowedMessaging) {
+            return;
+        }
+
+        String text = charSeqToString(extras.getCharSequence(Notification.EXTRA_TEXT));
 
         DebugLogger.d(TAG, "Posted: " + packageName + " - " + title);
 
@@ -135,7 +160,7 @@ public class AppNotificationService extends NotificationListenerService {
         } catch (Exception ignored) {
         }
 
-        String display = title != null ? title : (text != null ? text : "Message");
+        String display = !title.isEmpty() ? title : (!text.isEmpty() ? text : "Message");
         byte[] packet = SuzukiPacketBuilder.buildNotificationPacket(display, count, type, usesInvertedChecksum);
 
         Intent intent = new Intent(BleConnectionService.ACTION_SEND_PACKET);
@@ -276,5 +301,122 @@ public class AppNotificationService extends NotificationListenerService {
         } catch (IllegalArgumentException ignored) {
         }
         isBleReceiverRegistered = false;
+    }
+
+    private void handleHpPayNotification(String packageName, String title, String body, long postTimeMs) {
+        long eventTimeMs = postTimeMs > 0 ? postTimeMs : System.currentTimeMillis();
+        HpPayNotificationParser.ParseResult parsed =
+                HpPayNotificationParser.parse(packageName, title, body, eventTimeMs);
+        if (parsed == null) {
+            return;
+        }
+
+        int preferredOdo = FuelRefillRepository.getPreferredOdometer(this);
+        if (parsed.type == HpPayNotificationParser.Type.LITRES) {
+            String savedId = FuelRefillRepository.saveAutoHpPayRefill(
+                    eventTimeMs, preferredOdo, parsed.litres, parsed.dedupKey);
+            if (savedId == null) {
+                return;
+            }
+            DebugLogger.i(TAG, String.format(Locale.US,
+                    "Auto-logged HP Pay refill: %.2f L at ODO %d km", parsed.litres, preferredOdo));
+
+            Intent broadcast = new Intent(FuelRefillRepository.ACTION_REFILL_UPDATED);
+            broadcast.setPackage(getPackageName());
+            sendBroadcast(broadcast);
+
+            Intent tapIntent = new Intent(this, FuelEconomyActivity.class);
+            tapIntent.putExtra(FuelEconomyActivity.EXTRA_CONFIRM_REFILL_ID, savedId);
+            String notifTitle = String.format(Locale.US, "HP Pay Refuel Logged: %.2f L", parsed.litres);
+            String notifBody = preferredOdo > 0
+                    ? String.format(Locale.US, "ODO pre-filled: %,d km. Tap to confirm or mark Full Tank.", preferredOdo)
+                    : "Tap to enter odometer reading or mark Full Tank.";
+            postFuelNotification(notifTitle, notifBody, tapIntent);
+        } else if (parsed.type == HpPayNotificationParser.Type.PAYMENT_ONLY) {
+            if (!FuelRefillRepository.shouldNotifyPaymentOnly(this, parsed.dedupKey, eventTimeMs)) {
+                return;
+            }
+            DebugLogger.i(TAG, String.format(Locale.US,
+                    "HP Pay payment detected (Rs %.2f, no litres)", parsed.amountRs));
+
+            Intent tapIntent = new Intent(this, FuelEconomyActivity.class);
+            tapIntent.putExtra(FuelEconomyActivity.EXTRA_OPEN_ADD_SHEET, true);
+            tapIntent.putExtra(FuelEconomyActivity.EXTRA_PREFILL_TIMESTAMP_MS, eventTimeMs);
+            tapIntent.putExtra(FuelEconomyActivity.EXTRA_PREFILL_ODO, preferredOdo);
+            String notifTitle = String.format(Locale.US, "HP Pay Refuel Detected (₹%.0f)", parsed.amountRs);
+            String notifBody = preferredOdo > 0
+                    ? String.format(Locale.US, "ODO pre-filled: %,d km. Tap to enter litres.", preferredOdo)
+                    : "Tap to enter litres & odometer.";
+            postFuelNotification(notifTitle, notifBody, tapIntent);
+        }
+    }
+
+    private void postFuelNotification(String title, String body, Intent targetIntent) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (manager == null) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                    FUEL_CHANNEL_ID,
+                    "Fuel Refill Alerts",
+                    NotificationManager.IMPORTANCE_DEFAULT);
+            channel.setDescription("Notifications for parsed HP Pay fuel refills");
+            manager.createNotificationChannel(channel);
+        }
+
+        targetIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pendingIntent = PendingIntent.getActivity(
+                this,
+                FUEL_NOTIFICATION_ID,
+                targetIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Notification notification = new NotificationCompat.Builder(this, FUEL_CHANNEL_ID)
+                .setSmallIcon(com.suzuki.sconnect.R.drawable.ic_fuel)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build();
+        manager.notify(FUEL_NOTIFICATION_ID, notification);
+    }
+
+    private static String extractBestNotificationBody(Bundle extras) {
+        if (extras == null) {
+            return "";
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            Parcelable[] messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES);
+            if (messages != null && messages.length > 0 && messages[messages.length - 1] instanceof Bundle) {
+                Bundle latest = (Bundle) messages[messages.length - 1];
+                String msgText = charSeqToString(latest.getCharSequence("text"));
+                if (!msgText.isEmpty()) {
+                    return msgText;
+                }
+            }
+        }
+        String bigText = charSeqToString(extras.getCharSequence(Notification.EXTRA_BIG_TEXT));
+        if (!bigText.isEmpty()) {
+            return bigText;
+        }
+        CharSequence[] lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+        if (lines != null && lines.length > 0) {
+            String lastLine = charSeqToString(lines[lines.length - 1]);
+            if (!lastLine.isEmpty()) {
+                return lastLine;
+            }
+        }
+        return charSeqToString(extras.getCharSequence(Notification.EXTRA_TEXT));
+    }
+
+    private static String charSeqToString(CharSequence cs) {
+        return cs != null ? cs.toString().trim() : "";
     }
 }

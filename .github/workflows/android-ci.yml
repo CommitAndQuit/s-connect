@@ -38,10 +38,10 @@ jobs:
 
       - name: Generate local.properties
         run: |
-          echo "MAPPLS_CLIENT_ID=${MAPPLS_CLIENT_ID}" >> local.properties
-          echo "MAPPLS_CLIENT_SECRET=${MAPPLS_CLIENT_SECRET}" >> local.properties
-          echo "MAPPLS_MAP_SDK_KEY=${MAPPLS_MAP_SDK_KEY}" >> local.properties
-          echo "MAPPLS_REST_API_KEY=${MAPPLS_REST_API_KEY}" >> local.properties
+          echo "mappls.client.id=${MAPPLS_CLIENT_ID}" >> local.properties
+          echo "mappls.client.secret=${MAPPLS_CLIENT_SECRET}" >> local.properties
+          echo "mappls.map.sdk.key=${MAPPLS_MAP_SDK_KEY}" >> local.properties
+          echo "mappls.rest.api.key=${MAPPLS_REST_API_KEY}" >> local.properties
           echo "sdk.dir=${ANDROID_SDK_ROOT}" >> local.properties
         env:
           MAPPLS_CLIENT_ID: ${{ secrets.MAPPLS_CLIENT_ID }}

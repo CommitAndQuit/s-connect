@@ -3,8 +3,11 @@ package com.suzuki.sconnect;
 import android.app.Application;
 import com.mappls.sdk.maps.Mappls;
 import com.mappls.sdk.services.account.MapplsAccountManager;
+import io.realm.FieldAttribute;
 import io.realm.Realm;
 import io.realm.RealmConfiguration;
+import io.realm.RealmMigration;
+import io.realm.RealmSchema;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 import com.suzuki.sconnect.notifications.ServiceReminderWorker;
@@ -29,11 +32,29 @@ public class SConnectApplication extends Application {
         // Initialize Realm (P2 — Trip Recording)
         // Must be done before any Realm.getDefaultInstance() call.
         Realm.init(this);
+        RealmMigration migration = (realm, oldVersion, newVersion) -> {
+            RealmSchema schema = realm.getSchema();
+            if (oldVersion < 2) {
+                if (!schema.contains("FuelRefillRecord")) {
+                    schema.create("FuelRefillRecord")
+                            .addField("id", String.class, FieldAttribute.PRIMARY_KEY)
+                            .addField("timestampMs", long.class)
+                            .addField("odometerKm", int.class)
+                            .addField("litres", float.class)
+                            .addField("isFullTank", boolean.class)
+                            .addField("source", String.class)
+                            .addField("needsOdoConfirmation", boolean.class)
+                            .addField("rawMessageHash", String.class);
+                }
+                oldVersion++;
+            }
+        };
+
         RealmConfiguration config = new RealmConfiguration.Builder()
                 .name("sconnect.realm")
-                .schemaVersion(1)
+                .schemaVersion(2)
                 .allowWritesOnUiThread(true)   // Needed for executeTransactionAsync callbacks
-                .deleteRealmIfMigrationNeeded() // Dev convenience — remove for production
+                .migration(migration)
                 .build();
         Realm.setDefaultConfiguration(config);
 
