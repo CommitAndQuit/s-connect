@@ -459,192 +459,198 @@ public class SuzukiPacketBuilder {
 
     /**
      * Navigation Turn Icon Constants
-     * Mapped to Suzuki Instrument Cluster (Mappls ID -> Suzuki ID)
+     * Verified against decompiled Suzuki Ride Connect v8.5 (d2.java, mappls-directions-en_short_instructions.json, ic_step_*).
      */
     public static class TurnIcon {
-        public static final int NONE = 46;
-        public static final int TURN_LEFT = 1;
-        public static final int SHARP_LEFT = 2;
-        public static final int SLIGHT_LEFT = 3;
-        public static final int TURN_RIGHT = 4;
-        public static final int SHARP_RIGHT = 5;
-        public static final int SLIGHT_RIGHT = 6;
-        public static final int U_TURN = 7;
-        public static final int STRAIGHT = 8;
-        public static final int DESTINATION = 9;
+        public static final int TURN_LEFT = 1;           // Mappls 0: Turn left
+        public static final int SHARP_LEFT = 2;          // Mappls 1: Sharp left
+        public static final int SLIGHT_LEFT = 3;         // Mappls 2: Slight left / keep left lane
+        public static final int TURN_RIGHT = 4;          // Mappls 3: Turn right
+        public static final int SHARP_RIGHT = 5;         // Mappls 4: Sharp right
+        public static final int SLIGHT_RIGHT = 6;        // Mappls 5: Slight right / keep right lane
+        public static final int U_TURN = 7;              // Mappls 6: U-turn (CCW / ic_step_6)
+        public static final int STRAIGHT = 8;            // Mappls 7: Continue straight
+        public static final int DESTINATION = 9;         // Mappls 8,9,10: Arrive / destination
         public static final int ARRIVE = 9;
-        public static final int RAMP_RIGHT = 10;
-        public static final int ROUNDABOUT_EXIT_1 = 20;
-        public static final int ROUNDABOUT_EXIT_2 = 21;
-        public static final int ROUNDABOUT_EXIT_3 = 22;
-        public static final int ROUNDABOUT_EXIT_4 = 23;
-        public static final int ROUNDABOUT_EXIT_5 = 24;
-        public static final int ROUNDABOUT_EXIT_6 = 25;
-        public static final int ROUNDABOUT_EXIT_7 = 26;
-        public static final int FORK_SLIGHT_LEFT = 27;
-        public static final int FORK_SLIGHT_RIGHT = 28;
-        public static final int FORK_SHARP_LEFT = 29;
-        public static final int FORK_SHARP_RIGHT = 30;
-        public static final int MERGE_LEFT = 31;
-        public static final int MERGE_RIGHT = 32;
-        public static final int U_TURN_ALT = 39;
-        public static final int ROUNDABOUT_ENTER = 45;
+        public static final int RAMP_RIGHT = 10;         // Mappls 75: Off-ramp right
+        public static final int TURN_LEFT_ALT = 11;      // Mappls 11: Left T/cross variant
+        public static final int TURN_RIGHT_ALT = 12;     // Mappls 12: Right T/cross variant
+        public static final int END_OF_ROAD_LEFT = 13;   // Mappls 13: End of road left
+        public static final int END_OF_ROAD_RIGHT = 14;  // Mappls 14: End of road right
+        public static final int DEPART_SOUTHEAST = 15;   // Mappls 53: Head southeast
+        public static final int DEPART_SOUTH = 16;       // Mappls 54: Head south
+        public static final int DEPART_SOUTHWEST = 17;   // Mappls 55: Head southwest
+        public static final int DEPART_WEST = 18;        // Mappls 56: Head west
+        public static final int DEPART_NORTHWEST = 19;   // Mappls 57: Head northwest
+        public static final int ROUNDABOUT_EXIT_1 = 20;  // Mappls 65: Roundabout LHT exit 1
+        public static final int ROUNDABOUT_EXIT_2 = 21;  // Mappls 66: Roundabout LHT exit 2
+        public static final int ROUNDABOUT_EXIT_3 = 22;  // Mappls 67: Roundabout LHT exit 3
+        public static final int ROUNDABOUT_EXIT_4 = 23;  // Mappls 68: Roundabout LHT exit 4
+        public static final int ROUNDABOUT_EXIT_5 = 24;  // Mappls 69: Roundabout LHT exit 5
+        public static final int ROUNDABOUT_EXIT_6 = 25;  // Mappls 70: Roundabout LHT exit 6
+        public static final int ROUNDABOUT_EXIT_7 = 26;  // Mappls 71: Roundabout LHT exit 7
+        public static final int FORK_SLIGHT_LEFT = 27;   // Mappls 19: Fork keep left
+        public static final int FORK_SLIGHT_RIGHT = 28;  // Mappls 20: Fork keep right
+        public static final int FORK_SHARP_LEFT = 29;    // Mappls 17: Fork sharp left
+        public static final int FORK_SHARP_RIGHT = 30;   // Mappls 18: Fork sharp right
+        public static final int MERGE_LEFT = 31;         // Mappls 15,26,27,28: Slight continue/merge left
+        public static final int MERGE_RIGHT = 32;        // Mappls 16,30,31: Slight continue/merge right
+        public static final int CONTINUE_STRAIGHT = 33;  // Mappls 21: Continue straight
+        public static final int CURVE_LEFT_LOOP = 34;    // Mappls 22: Winding bend left
+        public static final int CURVE_LEFT_S = 35;       // Mappls 23: S-curve left
+        public static final int CURVE_RIGHT_LOOP = 36;   // Mappls 24: Winding bend right
+        public static final int CURVE_RIGHT_S = 37;      // Mappls 25: S-curve right
+        public static final int RAMP_DEFAULT = 38;       // Mappls 73: Off-ramp left on segmented LCD (also 74 on TFT)
+        public static final int U_TURN_ALT = 39;         // Mappls 41: U-turn LHT/India (CW / ic_step_41)
+        public static final int DEPART_NORTH = 40;       // Mappls 50: Head north
+        public static final int DEPART_NORTHEAST = 41;   // Mappls 51: Head northeast
+        public static final int DEPART_EAST = 42;        // Mappls 52: Head east
+        public static final int FERRY = 43;              // Mappls 36 (and d2 fallback): Take ferry
+        public static final int RAMP_LEFT = 44;          // Mappls 74: Off-ramp left (identical to 38 on segmented LCD)
+        public static final int ROUNDABOUT_ENTER = 45;   // Mappls 72: Enter roundabout / rotary
+        public static final int NONE = 46;               // Blank icon (GPS lost/reroute)
+        public static final int ROUNDABOUT_RHT_EXIT_2 = 47; // Mappls 59: TFT-only RHT exit 2 (blank on segmented LCD)
+        public static final int ROUNDABOUT_RHT_EXIT_3 = 48; // Mappls 60: TFT-only RHT exit 3 (blank on segmented LCD)
+        public static final int ROUNDABOUT_RHT_EXIT_4 = 49; // Mappls 61: TFT-only RHT exit 4 (blank on segmented LCD)
+        public static final int ROUNDABOUT_RHT_EXIT_5 = 50; // Mappls 62: TFT-only RHT exit 5 (blank on segmented LCD)
+        public static final int ROUNDABOUT_RHT_EXIT_6 = 51; // Mappls 63: TFT-only RHT exit 6 (blank on segmented LCD)
+        public static final int ROUNDABOUT_RHT_EXIT_7 = 52; // Mappls 64: TFT-only RHT exit 7 (blank on segmented LCD)
 
-        // Deprecated aliases / compatibility constants
-        @Deprecated
-        public static final int TURN_LEFT_2 = 2;
-        @Deprecated
-        public static final int U_TURN_LEFT = 7;
+        // Deprecated compatibility aliases
         @Deprecated
         public static final int U_TURN_RIGHT = 39;
-        @Deprecated
-        public static final int ROUNDABOUT = 45;
-        @Deprecated
-        public static final int FAST_CONNECTION = 10;
-        public static final int ICON_11 = 11;
-        public static final int ICON_12 = 12;
-        public static final int ICON_13 = 13;
-        public static final int ICON_14 = 14;
-        public static final int ICON_16 = 16;
-        public static final int ICON_17 = 17;
-        public static final int ICON_18 = 18;
-        public static final int ICON_19 = 19;
-        public static final int ICON_20 = 20;
-        public static final int ICON_21 = 21;
-        public static final int ICON_22 = 22;
-        public static final int ICON_23 = 23;
-        public static final int ICON_24 = 24;
-        public static final int ICON_25 = 25;
-        public static final int ICON_26 = 26;
-        public static final int ICON_27 = 27;
-        public static final int ICON_28 = 28;
-        public static final int ICON_29 = 29;
-        public static final int ICON_30 = 30;
-        public static final int FERRY = 43;
-        public static final int ICON_32 = 32;
-        public static final int ICON_33 = 33;
-        public static final int ICON_34 = 34;
-        public static final int ICON_35 = 35;
-        public static final int ICON_36 = 36;
-        public static final int ICON_37 = 37;
-        public static final int WEATHER_RAIN = 38;
-        public static final int WEATHER_TRAFFIC = 39;
-        public static final int ICON_40 = 40;
-        public static final int ICON_41 = 41;
-        public static final int ICON_42 = 42;
-        public static final int ICON_43 = 43;
-        public static final int ICON_44 = 44;
-        public static final int WEATHER_ALERT = 45;
+    }
+
+    /**
+     * Returns a concise human-readable label for a cluster turn icon ID (used in logs and debug tester).
+     */
+    public static String getTurnIconLabel(int iconId) {
+        switch (iconId) {
+            case TurnIcon.TURN_LEFT: return "TURN_LEFT";
+            case TurnIcon.SHARP_LEFT: return "SHARP_LEFT";
+            case TurnIcon.SLIGHT_LEFT: return "SLIGHT_LEFT";
+            case TurnIcon.TURN_RIGHT: return "TURN_RIGHT";
+            case TurnIcon.SHARP_RIGHT: return "SHARP_RIGHT";
+            case TurnIcon.SLIGHT_RIGHT: return "SLIGHT_RIGHT";
+            case TurnIcon.U_TURN: return "U_TURN_CCW";
+            case TurnIcon.STRAIGHT: return "STRAIGHT";
+            case TurnIcon.DESTINATION: return "DESTINATION";
+            case TurnIcon.RAMP_RIGHT: return "RAMP_RIGHT";
+            case TurnIcon.TURN_LEFT_ALT: return "TURN_LEFT_ALT";
+            case TurnIcon.TURN_RIGHT_ALT: return "TURN_RIGHT_ALT";
+            case TurnIcon.END_OF_ROAD_LEFT: return "END_OF_ROAD_LEFT";
+            case TurnIcon.END_OF_ROAD_RIGHT: return "END_OF_ROAD_RIGHT";
+            case TurnIcon.DEPART_SOUTHEAST: return "DEPART_SE";
+            case TurnIcon.DEPART_SOUTH: return "DEPART_S";
+            case TurnIcon.DEPART_SOUTHWEST: return "DEPART_SW";
+            case TurnIcon.DEPART_WEST: return "DEPART_W";
+            case TurnIcon.DEPART_NORTHWEST: return "DEPART_NW";
+            case TurnIcon.ROUNDABOUT_EXIT_1: return "ROUNDABOUT_1";
+            case TurnIcon.ROUNDABOUT_EXIT_2: return "ROUNDABOUT_2";
+            case TurnIcon.ROUNDABOUT_EXIT_3: return "ROUNDABOUT_3";
+            case TurnIcon.ROUNDABOUT_EXIT_4: return "ROUNDABOUT_4";
+            case TurnIcon.ROUNDABOUT_EXIT_5: return "ROUNDABOUT_5";
+            case TurnIcon.ROUNDABOUT_EXIT_6: return "ROUNDABOUT_6";
+            case TurnIcon.ROUNDABOUT_EXIT_7: return "ROUNDABOUT_7";
+            case TurnIcon.FORK_SLIGHT_LEFT: return "FORK_LEFT";
+            case TurnIcon.FORK_SLIGHT_RIGHT: return "FORK_RIGHT";
+            case TurnIcon.FORK_SHARP_LEFT: return "FORK_SHARP_LEFT";
+            case TurnIcon.FORK_SHARP_RIGHT: return "FORK_SHARP_RIGHT";
+            case TurnIcon.MERGE_LEFT: return "MERGE_LEFT";
+            case TurnIcon.MERGE_RIGHT: return "MERGE_RIGHT";
+            case TurnIcon.CONTINUE_STRAIGHT: return "CONTINUE_STRAIGHT";
+            case TurnIcon.CURVE_LEFT_LOOP: return "CURVE_LEFT_LOOP";
+            case TurnIcon.CURVE_LEFT_S: return "CURVE_LEFT_S";
+            case TurnIcon.CURVE_RIGHT_LOOP: return "CURVE_RIGHT_LOOP";
+            case TurnIcon.CURVE_RIGHT_S: return "CURVE_RIGHT_S";
+            case TurnIcon.RAMP_DEFAULT: return "RAMP_DEFAULT";
+            case TurnIcon.U_TURN_ALT: return "U_TURN_CW_LHT";
+            case TurnIcon.DEPART_NORTH: return "DEPART_N";
+            case TurnIcon.DEPART_NORTHEAST: return "DEPART_NE";
+            case TurnIcon.DEPART_EAST: return "DEPART_E";
+            case TurnIcon.FERRY: return "FERRY";
+            case TurnIcon.RAMP_LEFT: return "RAMP_LEFT";
+            case TurnIcon.ROUNDABOUT_ENTER: return "ROUNDABOUT_ENTER";
+            case TurnIcon.NONE: return "NONE";
+            case TurnIcon.ROUNDABOUT_RHT_EXIT_2: return "ROUNDABOUT_RHT_2";
+            case TurnIcon.ROUNDABOUT_RHT_EXIT_3: return "ROUNDABOUT_RHT_3";
+            case TurnIcon.ROUNDABOUT_RHT_EXIT_4: return "ROUNDABOUT_RHT_4";
+            case TurnIcon.ROUNDABOUT_RHT_EXIT_5: return "ROUNDABOUT_RHT_5";
+            case TurnIcon.ROUNDABOUT_RHT_EXIT_6: return "ROUNDABOUT_RHT_6";
+            case TurnIcon.ROUNDABOUT_RHT_EXIT_7: return "ROUNDABOUT_RHT_7";
+            default: return "UNKNOWN_" + iconId;
+        }
     }
 
     /**
      * Maps Mappls Maneuver ID to Suzuki Instrument Cluster Icon ID.
-     * Table extracted from decompiled original Suzuki app (d2.java).
+     * Table verified against decompiled Suzuki Ride Connect v8.5 (d2.java).
      *
      * @param mapplsId The maneuver lookup ID from Mappls SDK
      * @return The remapped Suzuki cluster icon ID (byte value)
      */
     public static int mapMapplsToClusterIcon(int mapplsId) {
         switch (mapplsId) {
-            case 0:
-                return 1; // Turn Left
-            case 1:
-                return 2; // Sharp Left
-            case 2:
-                return 3; // Slight Left
-            case 3:
-                return 4; // Turn Right
-            case 4:
-                return 5; // Sharp Right
-            case 5:
-                return 6; // Slight Right
-            case 6:
-                return 7; // U-Turn
-            case 7:
-                return 8; // Straight
+            case 0:  return TurnIcon.TURN_LEFT;          // 1
+            case 1:  return TurnIcon.SHARP_LEFT;         // 2
+            case 2:  return TurnIcon.SLIGHT_LEFT;        // 3
+            case 3:  return TurnIcon.TURN_RIGHT;         // 4
+            case 4:  return TurnIcon.SHARP_RIGHT;        // 5
+            case 5:  return TurnIcon.SLIGHT_RIGHT;       // 6
+            case 6:  return TurnIcon.U_TURN;             // 7
+            case 7:  return TurnIcon.STRAIGHT;           // 8
             case 8:
             case 9:
-            case 10:
-                return 9; // Destination
-            case 75:
-                return 10; // Ramp right
-            case 11:
-                return 11;
-            case 12:
-                return 12;
-            case 13:
-                return 13;
-            case 14:
-                return 14;
-            case 53:
-                return 15;
-            case 54:
-                return 16;
-            case 55:
-                return 17;
-            case 56:
-                return 18;
-            case 57:
-                return 19;
-            case 65:
-                return 20; // Roundabout exit 1
-            case 66:
-                return 21;
-            case 67:
-                return 22;
-            case 68:
-                return 23;
-            case 69:
-                return 24;
-            case 70:
-                return 25;
-            case 71:
-                return 26; // Roundabout exit 7
-            case 19:
-                return 27;
-            case 20:
-                return 28;
-            case 17:
-                return 29;
-            case 18:
-                return 30;
+            case 10: return TurnIcon.DESTINATION;        // 9
+            case 75: return TurnIcon.RAMP_RIGHT;         // 10
+            case 11: return TurnIcon.TURN_LEFT_ALT;      // 11
+            case 12: return TurnIcon.TURN_RIGHT_ALT;     // 12
+            case 13: return TurnIcon.END_OF_ROAD_LEFT;   // 13
+            case 14: return TurnIcon.END_OF_ROAD_RIGHT;  // 14
+            case 53: return TurnIcon.DEPART_SOUTHEAST;   // 15
+            case 54: return TurnIcon.DEPART_SOUTH;       // 16
+            case 55: return TurnIcon.DEPART_SOUTHWEST;   // 17
+            case 56: return TurnIcon.DEPART_WEST;        // 18
+            case 57: return TurnIcon.DEPART_NORTHWEST;   // 19
+            case 65: return TurnIcon.ROUNDABOUT_EXIT_1;  // 20
+            case 66: return TurnIcon.ROUNDABOUT_EXIT_2;  // 21
+            case 67: return TurnIcon.ROUNDABOUT_EXIT_3;  // 22
+            case 68: return TurnIcon.ROUNDABOUT_EXIT_4;  // 23
+            case 69: return TurnIcon.ROUNDABOUT_EXIT_5;  // 24
+            case 70: return TurnIcon.ROUNDABOUT_EXIT_6;  // 25
+            case 71: return TurnIcon.ROUNDABOUT_EXIT_7;  // 26
+            case 19: return TurnIcon.FORK_SLIGHT_LEFT;   // 27
+            case 20: return TurnIcon.FORK_SLIGHT_RIGHT;  // 28
+            case 17: return TurnIcon.FORK_SHARP_LEFT;    // 29
+            case 18: return TurnIcon.FORK_SHARP_RIGHT;   // 30
             case 15:
             case 26:
             case 27:
-            case 28:
-                return 31;
+            case 28: return TurnIcon.MERGE_LEFT;         // 31
             case 16:
             case 30:
-            case 31:
-                return 32;
-            case 21:
-                return 33;
-            case 22:
-                return 34;
-            case 23:
-                return 35;
-            case 24:
-                return 36;
-            case 25:
-                return 37;
-            case 73:
-                return 38;
-            case 41:
-                return 39; // U-Turn India
-            case 50:
-                return 40;
-            case 51:
-                return 41;
-            case 52:
-                return 42;
-            case 36:
-                return 43; // Ferry
-            case 74:
-                return 44;
-            case 72:
-                return 45;
-            default:
-                return TurnIcon.NONE; // 46
+            case 31: return TurnIcon.MERGE_RIGHT;        // 32
+            case 21: return TurnIcon.CONTINUE_STRAIGHT;  // 33
+            case 22: return TurnIcon.CURVE_LEFT_LOOP;    // 34
+            case 23: return TurnIcon.CURVE_LEFT_S;       // 35
+            case 24: return TurnIcon.CURVE_RIGHT_LOOP;   // 36
+            case 25: return TurnIcon.CURVE_RIGHT_S;      // 37
+            case 73: return TurnIcon.RAMP_DEFAULT;       // 38
+            case 41: return TurnIcon.U_TURN_ALT;         // 39
+            case 50: return TurnIcon.DEPART_NORTH;       // 40
+            case 51: return TurnIcon.DEPART_NORTHEAST;   // 41
+            case 52: return TurnIcon.DEPART_EAST;        // 42
+            case 36: return TurnIcon.FERRY;              // 43
+            case 74: return TurnIcon.RAMP_LEFT;          // 44
+            case 72: return TurnIcon.ROUNDABOUT_ENTER;   // 45
+            case 58: return TurnIcon.NONE;               // 46 (44 on TFT; 46 is also NONE override)
+            case 59: return TurnIcon.ROUNDABOUT_RHT_EXIT_2; // 47
+            case 60: return TurnIcon.ROUNDABOUT_RHT_EXIT_3; // 48
+            case 61: return TurnIcon.ROUNDABOUT_RHT_EXIT_4; // 49
+            case 62: return TurnIcon.ROUNDABOUT_RHT_EXIT_5; // 50
+            case 63: return TurnIcon.ROUNDABOUT_RHT_EXIT_6; // 51
+            case 64: return TurnIcon.ROUNDABOUT_RHT_EXIT_7; // 52
+            default: return TurnIcon.NONE;               // 46
         }
     }
 

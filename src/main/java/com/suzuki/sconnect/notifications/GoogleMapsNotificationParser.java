@@ -254,80 +254,150 @@ public final class GoogleMapsNotificationParser {
         }
     }
 
+    private static final Pattern WORD_LEFT = Pattern.compile("\\bleft\\b");
+    private static final Pattern WORD_RIGHT = Pattern.compile("\\bright\\b");
+
     public static int mapInstructionToTurnIcon(String instruction) {
         if (instruction == null || instruction.isEmpty()) {
             return SuzukiPacketBuilder.TurnIcon.STRAIGHT;
         }
         String lower = normalizeSpaces(instruction).toLowerCase(Locale.US);
 
-        if (lower.startsWith("starting navigation")) {
+        if (lower.startsWith("starting navigation") || containsWord(lower, "rerouting")) {
             return SuzukiPacketBuilder.TurnIcon.NONE;
         }
-        if (lower.contains("arrive") || lower.contains("destination")) {
+        if (containsWord(lower, "arrive")
+                || containsWord(lower, "arrived")
+                || lower.contains("your destination")
+                || lower.startsWith("destination")) {
             return SuzukiPacketBuilder.TurnIcon.DESTINATION;
         }
-        if (lower.contains("roundabout") || lower.contains("rotary") || lower.contains("traffic circle")) {
+        if (containsWord(lower, "roundabout")
+                || containsWord(lower, "rotary")
+                || lower.contains("traffic circle")) {
             return mapRoundaboutExit(lower);
         }
-        if (lower.contains("u-turn") || lower.contains("uturn") || lower.contains("u turn")) {
-            return SuzukiPacketBuilder.TurnIcon.U_TURN;
+        if (lower.contains("u-turn") || containsWord(lower, "uturn") || lower.contains("u turn")) {
+            if (hasLeft(lower)) {
+                return SuzukiPacketBuilder.TurnIcon.U_TURN;
+            }
+            return SuzukiPacketBuilder.TurnIcon.U_TURN_ALT;
         }
-        if (lower.contains("merge")) {
-            if (lower.contains("left")) {
+        if (containsWord(lower, "fork")) {
+            if (lower.contains("sharp left")) {
+                return SuzukiPacketBuilder.TurnIcon.FORK_SHARP_LEFT;
+            }
+            if (lower.contains("sharp right")) {
+                return SuzukiPacketBuilder.TurnIcon.FORK_SHARP_RIGHT;
+            }
+            if (hasLeft(lower)) {
+                return SuzukiPacketBuilder.TurnIcon.FORK_SLIGHT_LEFT;
+            }
+            if (hasRight(lower)) {
+                return SuzukiPacketBuilder.TurnIcon.FORK_SLIGHT_RIGHT;
+            }
+            return SuzukiPacketBuilder.TurnIcon.STRAIGHT;
+        }
+        if (containsWord(lower, "merge")) {
+            if (hasLeft(lower)) {
                 return SuzukiPacketBuilder.TurnIcon.MERGE_LEFT;
             }
-            if (lower.contains("right")) {
+            if (hasRight(lower)) {
                 return SuzukiPacketBuilder.TurnIcon.MERGE_RIGHT;
             }
+        }
+        if (isRampOrExitInstruction(lower)) {
+            if (hasLeft(lower)) {
+                return SuzukiPacketBuilder.TurnIcon.RAMP_LEFT;
+            }
+            if (hasRight(lower)) {
+                return SuzukiPacketBuilder.TurnIcon.RAMP_RIGHT;
+            }
+            return SuzukiPacketBuilder.TurnIcon.RAMP_DEFAULT;
         }
         if (lower.contains("sharp left")) {
             return SuzukiPacketBuilder.TurnIcon.SHARP_LEFT;
         }
-        if (lower.contains("slight left") || lower.contains("keep left") || lower.contains("bear left")) {
-            return SuzukiPacketBuilder.TurnIcon.SLIGHT_LEFT;
-        }
         if (lower.contains("sharp right")) {
             return SuzukiPacketBuilder.TurnIcon.SHARP_RIGHT;
         }
-        if (lower.contains("slight right") || lower.contains("keep right") || lower.contains("bear right")) {
+        if (lower.contains("slight left")
+                || lower.contains("slightly left")
+                || lower.contains("keep left")
+                || lower.contains("bear left")
+                || lower.contains("stay left")) {
+            return SuzukiPacketBuilder.TurnIcon.SLIGHT_LEFT;
+        }
+        if (lower.contains("slight right")
+                || lower.contains("slightly right")
+                || lower.contains("keep right")
+                || lower.contains("bear right")
+                || lower.contains("stay right")) {
             return SuzukiPacketBuilder.TurnIcon.SLIGHT_RIGHT;
         }
-        if (lower.contains("ramp") && lower.contains("right")) {
-            return SuzukiPacketBuilder.TurnIcon.RAMP_RIGHT;
-        }
-        if (lower.contains("left")) {
+        if (hasLeft(lower)) {
             return SuzukiPacketBuilder.TurnIcon.TURN_LEFT;
         }
-        if (lower.contains("right")) {
+        if (hasRight(lower)) {
             return SuzukiPacketBuilder.TurnIcon.TURN_RIGHT;
         }
-        if (lower.contains("ferry")) {
+        if (containsWord(lower, "ferry")) {
             return SuzukiPacketBuilder.TurnIcon.FERRY;
         }
         return SuzukiPacketBuilder.TurnIcon.STRAIGHT;
     }
 
+    private static boolean isRampOrExitInstruction(String lower) {
+        return containsWord(lower, "ramp")
+                || lower.contains("off-ramp")
+                || lower.contains("on-ramp")
+                || lower.contains("take exit")
+                || lower.contains("take the exit")
+                || lower.contains("exit onto")
+                || lower.contains("exit toward");
+    }
+
+    private static boolean hasLeft(String lower) {
+        return WORD_LEFT.matcher(lower).find();
+    }
+
+    private static boolean hasRight(String lower) {
+        return WORD_RIGHT.matcher(lower).find();
+    }
+
+    private static boolean containsWord(String text, String word) {
+        int idx = text.indexOf(word);
+        while (idx >= 0) {
+            boolean startOk = idx == 0 || !Character.isLetterOrDigit(text.charAt(idx - 1));
+            int end = idx + word.length();
+            boolean endOk = end == text.length() || !Character.isLetterOrDigit(text.charAt(end));
+            if (startOk && endOk) {
+                return true;
+            }
+            idx = text.indexOf(word, idx + 1);
+        }
+        return false;
+    }
+
     private static int mapRoundaboutExit(String lower) {
+        // Cluster segments 20..26 encode CW clock angles (7:30..4:30); align 4-way exits visually
         if (lower.contains("1st") || lower.contains("exit 1")) {
-            return SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_1;
+            return SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_2; // 21 (9:00 left)
         }
         if (lower.contains("2nd") || lower.contains("exit 2")) {
-            return SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_2;
+            return SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_4; // 23 (12:00 straight)
         }
         if (lower.contains("3rd") || lower.contains("exit 3")) {
-            return SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_3;
+            return SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_6; // 25 (3:00 right)
         }
-        if (lower.contains("4th") || lower.contains("exit 4")) {
-            return SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_4;
-        }
-        if (lower.contains("5th") || lower.contains("exit 5")) {
-            return SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_5;
-        }
-        if (lower.contains("6th") || lower.contains("exit 6")) {
-            return SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_6;
-        }
-        if (lower.contains("7th") || lower.contains("exit 7")) {
-            return SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_7;
+        if (lower.contains("4th") || lower.contains("exit 4")
+                || lower.contains("5th") || lower.contains("exit 5")
+                || lower.contains("6th") || lower.contains("exit 6")
+                || lower.contains("7th") || lower.contains("exit 7")
+                || lower.contains("8th") || lower.contains("exit 8")
+                || lower.contains("9th") || lower.contains("exit 9")
+                || lower.contains("10th") || lower.contains("exit 10")) {
+            return SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_7; // 26 (4:30 sharp right / loop)
         }
         return SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_ENTER;
     }

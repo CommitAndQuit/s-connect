@@ -78,9 +78,18 @@ public class SuzukiPacketBuilderTest {
         assertEquals(4, SuzukiPacketBuilder.mapMapplsToClusterIcon(3));
         assertEquals(8, SuzukiPacketBuilder.mapMapplsToClusterIcon(7));
         assertEquals(9, SuzukiPacketBuilder.mapMapplsToClusterIcon(8));
-        assertEquals(39, SuzukiPacketBuilder.mapMapplsToClusterIcon(41));
         assertEquals(15, SuzukiPacketBuilder.mapMapplsToClusterIcon(53));
+        assertEquals(38, SuzukiPacketBuilder.mapMapplsToClusterIcon(73));
+        assertEquals(39, SuzukiPacketBuilder.mapMapplsToClusterIcon(41));
+        assertEquals(40, SuzukiPacketBuilder.mapMapplsToClusterIcon(50));
+        assertEquals(43, SuzukiPacketBuilder.mapMapplsToClusterIcon(36));
+        assertEquals(44, SuzukiPacketBuilder.mapMapplsToClusterIcon(74));
+        assertEquals(45, SuzukiPacketBuilder.mapMapplsToClusterIcon(72));
+        assertEquals(47, SuzukiPacketBuilder.mapMapplsToClusterIcon(59));
+        assertEquals(52, SuzukiPacketBuilder.mapMapplsToClusterIcon(64));
         assertEquals(SuzukiPacketBuilder.TurnIcon.NONE, SuzukiPacketBuilder.mapMapplsToClusterIcon(999));
+        assertEquals("RAMP_LEFT", SuzukiPacketBuilder.getTurnIconLabel(SuzukiPacketBuilder.TurnIcon.RAMP_LEFT));
+        assertEquals("U_TURN_CW_LHT", SuzukiPacketBuilder.getTurnIconLabel(SuzukiPacketBuilder.TurnIcon.U_TURN_ALT));
     }
 
     @Test

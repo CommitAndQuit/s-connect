@@ -88,7 +88,7 @@ public class GoogleMapsNotificationParserTest {
         assertNotNull(data);
         assertEquals(300, data.distanceMeters);
         assertEquals(2600, data.remainingRouteMeters);
-        assertEquals(SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_2, data.turnIconId);
+        assertEquals(SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_4, data.turnIconId);
         assertEquals("1207PM", data.etaFormatted);
     }
 
@@ -122,15 +122,43 @@ public class GoogleMapsNotificationParserTest {
                 GoogleMapsNotificationParser.mapInstructionToTurnIcon("Sharp left onto MG Rd"));
         assertEquals(SuzukiPacketBuilder.TurnIcon.SHARP_RIGHT,
                 GoogleMapsNotificationParser.mapInstructionToTurnIcon("Sharp right onto Church St"));
-        assertEquals(SuzukiPacketBuilder.TurnIcon.U_TURN,
+        assertEquals(SuzukiPacketBuilder.TurnIcon.U_TURN_ALT,
                 GoogleMapsNotificationParser.mapInstructionToTurnIcon("Make a U-turn at signal"));
+        assertEquals(SuzukiPacketBuilder.TurnIcon.U_TURN,
+                GoogleMapsNotificationParser.mapInstructionToTurnIcon("Turn left to make a U-turn"));
         assertEquals(SuzukiPacketBuilder.TurnIcon.STRAIGHT,
                 GoogleMapsNotificationParser.mapInstructionToTurnIcon("Head toward 2nd Cross D Block Rd"));
         assertEquals(SuzukiPacketBuilder.TurnIcon.DESTINATION,
                 GoogleMapsNotificationParser.mapInstructionToTurnIcon("Your destination will be on the right"));
-        assertEquals(SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_3,
+        assertEquals(SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_2,
+                GoogleMapsNotificationParser.mapInstructionToTurnIcon("At the roundabout, take the 1st exit"));
+        assertEquals(SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_6,
                 GoogleMapsNotificationParser.mapInstructionToTurnIcon("At the roundabout, take the 3rd exit"));
+        assertEquals(SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_EXIT_7,
+                GoogleMapsNotificationParser.mapInstructionToTurnIcon("At the roundabout, take the 8th exit"));
+        assertEquals(SuzukiPacketBuilder.TurnIcon.ROUNDABOUT_ENTER,
+                GoogleMapsNotificationParser.mapInstructionToTurnIcon("Enter the roundabout"));
         assertEquals(SuzukiPacketBuilder.TurnIcon.MERGE_RIGHT,
                 GoogleMapsNotificationParser.mapInstructionToTurnIcon("Merge right onto NH 44"));
+        assertEquals(SuzukiPacketBuilder.TurnIcon.MERGE_LEFT,
+                GoogleMapsNotificationParser.mapInstructionToTurnIcon("Merge left onto ORR"));
+        assertEquals(SuzukiPacketBuilder.TurnIcon.FORK_SLIGHT_LEFT,
+                GoogleMapsNotificationParser.mapInstructionToTurnIcon("Keep left at the fork"));
+        assertEquals(SuzukiPacketBuilder.TurnIcon.FORK_SLIGHT_RIGHT,
+                GoogleMapsNotificationParser.mapInstructionToTurnIcon("Take the right fork"));
+        assertEquals(SuzukiPacketBuilder.TurnIcon.FORK_SHARP_LEFT,
+                GoogleMapsNotificationParser.mapInstructionToTurnIcon("Sharp left at the fork"));
+        assertEquals(SuzukiPacketBuilder.TurnIcon.RAMP_RIGHT,
+                GoogleMapsNotificationParser.mapInstructionToTurnIcon("Take the ramp on the right"));
+        assertEquals(SuzukiPacketBuilder.TurnIcon.RAMP_LEFT,
+                GoogleMapsNotificationParser.mapInstructionToTurnIcon("Take exit 4A on the left"));
+        assertEquals(SuzukiPacketBuilder.TurnIcon.RAMP_DEFAULT,
+                GoogleMapsNotificationParser.mapInstructionToTurnIcon("Take exit 12 toward Airport"));
+        assertEquals(SuzukiPacketBuilder.TurnIcon.FERRY,
+                GoogleMapsNotificationParser.mapInstructionToTurnIcon("Take the ferry across river"));
+        assertEquals(SuzukiPacketBuilder.TurnIcon.STRAIGHT,
+                GoogleMapsNotificationParser.mapInstructionToTurnIcon("Head north on Albright Rd"));
+        assertEquals(SuzukiPacketBuilder.TurnIcon.STRAIGHT,
+                GoogleMapsNotificationParser.mapInstructionToTurnIcon("Continue onto Wright Ave"));
     }
 }

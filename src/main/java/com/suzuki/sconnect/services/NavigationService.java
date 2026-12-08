@@ -21,11 +21,13 @@ import android.util.Log;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 
+import com.suzuki.sconnect.BuildConfig;
 import com.suzuki.sconnect.R;
 import com.suzuki.sconnect.ble.BleConnectionService;
 import com.suzuki.sconnect.ble.protocol.SuzukiPacketBuilder;
 import com.suzuki.sconnect.data.model.TripRecord;
 import com.suzuki.sconnect.ui.activities.NavigationActivity;
+import com.suzuki.sconnect.utils.DebugLogger;
 import com.suzuki.sconnect.utils.NavigationStateHolder;
 
 import java.util.Locale;
@@ -45,6 +47,8 @@ public class NavigationService extends Service {
 
     public static final String ACTION_GMAPS_NAV_UPDATE = "com.suzuki.sconnect.ACTION_GMAPS_NAV_UPDATE";
     public static final String ACTION_GMAPS_NAV_STOP = "com.suzuki.sconnect.ACTION_GMAPS_NAV_STOP";
+    public static final String ACTION_DEBUG_TEST_ICON = "com.suzuki.sconnect.ACTION_DEBUG_TEST_ICON";
+    public static final String ACTION_DEBUG_SWEEP_ICONS = "com.suzuki.sconnect.ACTION_DEBUG_SWEEP_ICONS";
 
     public static final String ACTION_NAV_UPDATE = "com.suzuki.sconnect.ACTION_NAV_UPDATE";
     public static final String ACTION_NAV_ARRIVED = "com.suzuki.sconnect.ACTION_NAV_ARRIVED";
@@ -55,6 +59,8 @@ public class NavigationService extends Service {
     public static final String EXTRA_INSTRUCTION = "instruction";
     public static final String EXTRA_ETA = "eta";
     public static final String EXTRA_REROUTING = "rerouting";
+    public static final String EXTRA_ICON_LIST = "iconList";
+    public static final String EXTRA_SWEEP_INTERVAL_MS = "sweepIntervalMs";
 
     private static volatile boolean running = false;
 
@@ -64,6 +70,10 @@ public class NavigationService extends Service {
     private final Handler clusterHandler = new Handler(Looper.getMainLooper());
     private static final long CLUSTER_INTERVAL_MS = 200;
     private boolean isNavigationStarted = false;
+    private boolean isDebugTestMode = false;
+    private int[] debugSweepIcons = null;
+    private int debugSweepIndex = 0;
+    private long debugSweepIntervalMs = 2000L;
     private boolean isRerouting = false;
     private int lastDistance = 0;
     private int lastRemainingDistance = 0;
@@ -137,6 +147,17 @@ public class NavigationService extends Service {
             return START_NOT_STICKY;
         }
 
+        if (BuildConfig.DEBUG && ACTION_DEBUG_TEST_ICON.equals(action)) {
+            handleDebugTestIcon(intent);
+            return START_NOT_STICKY;
+        }
+        if (BuildConfig.DEBUG && ACTION_DEBUG_SWEEP_ICONS.equals(action)) {
+            handleDebugSweepIcons(intent);
+            return START_NOT_STICKY;
+        }
+
+        isDebugTestMode = false;
+        clusterHandler.removeCallbacks(debugSweepRunnable);
         if (intent != null && intent.hasExtra(EXTRA_INSTRUCTION)) {
             lastDistance = intent.getIntExtra(EXTRA_DISTANCE, 0);
             lastRemainingDistance = intent.getIntExtra(EXTRA_REMAINING_DISTANCE, lastDistance);
@@ -172,9 +193,95 @@ public class NavigationService extends Service {
         return START_NOT_STICKY;
     }
 
+    private void handleDebugTestIcon(Intent intent) {
+        clusterHandler.removeCallbacks(debugSweepRunnable);
+        int iconId = intent.getIntExtra(EXTRA_TURN_ICON, SuzukiPacketBuilder.TurnIcon.STRAIGHT);
+        int dist = intent.getIntExtra(EXTRA_DISTANCE, 250);
+        int rem = intent.getIntExtra(EXTRA_REMAINING_DISTANCE, 500);
+        applyDebugIconStep(iconId, dist, rem, "TEST_ICON");
+    }
+
+    private void handleDebugSweepIcons(Intent intent) {
+        clusterHandler.removeCallbacks(debugSweepRunnable);
+        int[] icons = intent.getIntArrayExtra(EXTRA_ICON_LIST);
+        if (icons == null || icons.length == 0) {
+            icons = new int[46];
+            for (int i = 0; i < 46; i++) {
+                icons[i] = i + 1;
+            }
+        }
+        debugSweepIcons = icons;
+        debugSweepIndex = 0;
+        debugSweepIntervalMs = Math.max(500L, intent.getLongExtra(EXTRA_SWEEP_INTERVAL_MS, 2000L));
+        clusterHandler.post(debugSweepRunnable);
+    }
+
+    private void applyDebugIconStep(int iconId, int dist, int rem, String sourceTag) {
+        isDebugTestMode = true;
+        isRerouting = false;
+        lastDistance = dist;
+        lastRemainingDistance = rem;
+        lastTurnIcon = iconId;
+        lastEtaStr = "1200PM";
+        String label = SuzukiPacketBuilder.getTurnIconLabel(iconId);
+        lastInstruction = "Icon #" + iconId + ": " + label;
+
+        DebugLogger.i("DebugIconTest", sourceTag + " icon=" + iconId + " label=" + label
+                + " clusterReady=" + BleConnectionService.isClusterReady);
+
+        NavigationStateHolder.getInstance().setNavigationUpdate(
+                lastDistance, lastRemainingDistance, lastTurnIcon, lastInstruction, lastEtaStr, false);
+        Intent uiIntent = new Intent(ACTION_NAV_UPDATE);
+        uiIntent.setPackage(getPackageName());
+        uiIntent.putExtra(EXTRA_DISTANCE, lastDistance);
+        uiIntent.putExtra(EXTRA_REMAINING_DISTANCE, lastRemainingDistance);
+        uiIntent.putExtra(EXTRA_TURN_ICON, lastTurnIcon);
+        uiIntent.putExtra(EXTRA_INSTRUCTION, lastInstruction);
+        uiIntent.putExtra(EXTRA_ETA, lastEtaStr);
+        uiIntent.putExtra(EXTRA_REROUTING, false);
+        sendBroadcast(uiIntent);
+
+        if (!isNavigationStarted) {
+            isNavigationStarted = true;
+            startForeground(NOTIFICATION_ID, buildNotification(formatNotificationText()));
+            if (BleConnectionService.isClusterReady) {
+                sendIdentificationPacket();
+                clusterHandler.post(clusterRunnable);
+            }
+        } else {
+            updateNotification();
+        }
+
+        if (!BleConnectionService.isClusterReady) {
+            SharedPreferences prefs = getSharedPreferences("SConnectPrefs", MODE_PRIVATE);
+            boolean usesImg = prefs.getBoolean("usesInvertedChecksum", false);
+            byte[] packet = SuzukiPacketBuilder.buildNavigationPacket(
+                    lastDistance, lastRemainingDistance, lastTurnIcon, lastEtaStr, "1", true, usesImg);
+            DebugLogger.logPacket("DebugIconTest", "Offline ?1 preview (" + label + ")", packet);
+        }
+    }
+
+    private final Runnable debugSweepRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (debugSweepIcons == null || debugSweepIndex >= debugSweepIcons.length) {
+                DebugLogger.i("DebugIconTest", "SWEEP completed");
+                stopAndExitCluster();
+                return;
+            }
+            int iconId = debugSweepIcons[debugSweepIndex];
+            applyDebugIconStep(iconId, 250, 500,
+                    "SWEEP(" + (debugSweepIndex + 1) + "/" + debugSweepIcons.length + ")");
+            debugSweepIndex++;
+            clusterHandler.postDelayed(this, debugSweepIntervalMs);
+        }
+    };
+
     private void stopAndExitCluster() {
         isNavigationStarted = false;
+        isDebugTestMode = false;
         clusterHandler.removeCallbacks(clusterRunnable);
+        clusterHandler.removeCallbacks(debugSweepRunnable);
 
         if (BleConnectionService.isClusterReady) {
             SharedPreferences prefs = getSharedPreferences("SConnectPrefs", MODE_PRIVATE);
@@ -342,7 +449,9 @@ public class NavigationService extends Service {
     public void onDestroy() {
         running = false;
         isNavigationStarted = false;
+        isDebugTestMode = false;
         clusterHandler.removeCallbacks(clusterRunnable);
+        clusterHandler.removeCallbacks(debugSweepRunnable);
         finalizeTripRecording();
         try {
             unregisterReceiver(vehicleDataReceiver);
