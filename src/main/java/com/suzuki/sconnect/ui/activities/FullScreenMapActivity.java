@@ -350,7 +350,7 @@ public class FullScreenMapActivity extends AppCompatActivity implements OnMapRea
     private void launchGoogleMapsNavigation(LatLng destination) {
         android.net.Uri gmmUri = android.net.Uri.parse(String.format(
                 java.util.Locale.US,
-                "google.navigation:q=%f,%f&mode=d",
+                "google.navigation:q=%f,%f&mode=l",
                 destination.getLatitude(),
                 destination.getLongitude()));
         Intent mapIntent = new Intent(Intent.ACTION_VIEW, gmmUri);
