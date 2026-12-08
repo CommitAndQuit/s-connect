@@ -27,10 +27,10 @@ Forget the limitations of proprietary apps—SConnect is built by riders, for ri
 
 ## 🌟 Key Features
 
-- **🎯 Precision Navigation**: High-quality Turn-by-Turn (TBT) instructions sent directly to your bike's display using the powerful Mappls (MapmyIndia) engine.
+- **🎯 Precision Navigation**: Turn-by-turn instructions bridged from Google Maps (launched in two-wheeler mode) directly to your bike's display, with cluster-verified maneuver icons.
 - **📊 Real-time Dashboard**: Monitor your Odometer, Fuel level, Gear position, and Trip data in a sleek, modern interface.
 - **🔄 Seamless Connectivity**: Automatic reconnection and stable BLE communication designed for long rides.
-- **🛠 Hardware Optimized**: Custom logic for AS, BS, and BM clusters ensuring your turn icons and distances are always accurate.
+- **🛠 Hardware Optimized**: Custom logic for AS, BS, and BM clusters supporting segmented LCD icons (1–46), TFT RHT roundabouts (47–52), calibrated roundabout exit angles, LHT clockwise U-turns, forks, merges, and off-ramps.
 - **🔓 Fully Open Source**: No tracking, no hidden fees. Just code and community.
 
 ---
@@ -42,9 +42,10 @@ We are building more than just a bridge—we're building a brain for your bike. 
 | Feature | Description | Status |
 | :--- | :--- | :--- |
 | **Core BLE Protocol** | Reverse-engineered Suzuki protocol for AS/BS/BM clusters. | ✅ Stable |
-| **Mappls TBT Navigation** | High-precision turn-by-turn instructions on your dashboard. | ✅ Stable |
+| **Google Maps 2-Wheeler Navigation** | Launches Google Maps in two-wheeler mode (`mode=l`) and bridges turn-by-turn notifications to the cluster. | ✅ Stable |
 | **Vehicle Telemetry** | Real-time display of Odometer, Fuel, Trip, and Gear data. | ✅ Stable |
-| **Maneuver Optimization** | Specialized roundabout exit angles and reroute auto-clearing. | 🏗️ In Progress |
+| **Maneuver Optimization** | Cluster-calibrated roundabout exit clock angles, LHT U-turns, forks/merges/ramps, and reroute clearing (`NONE`). | ✅ Stable |
+| **Debug Cluster Icon Tester** | Debug-only UI and service sweep (IDs 1–46 & key IDs) for verifying cluster icons over BLE or offline packet logs. | ✅ Stable |
 | **Maintenance Narrator** | **(LLM Powered)** 🌟 AI analysis of ride patterns for maintenance alerts. | 📅 Planned |
 | **Rider-Centric Routing** | Weather, elevation, and wind-aware route planning. | 📅 Planned |
 | **Fuel Strategist** | Dynamic "range rings" and terrain-adjusted refueling logic. | 📅 Planned |
@@ -65,6 +66,12 @@ Build your own version of SConnect in minutes:
 1. **Clone**: `git clone https://github.com/CommitAndQuit/s-connect.git`
 2. **Open**: Import the `app` folder into Android Studio.
 3. **Run**: Connect your Android device and hit building!
+
+### 🧪 Debug Cluster Icon Tester (Debug Builds Only)
+
+In `DEBUG` builds, you can test cluster turn icons directly from the Navigation screen:
+1. Open the Navigation screen and **long-press the "Navigation" title** to toggle the **Debug Cluster Icon Tester (1–46)** card.
+2. Use **Prev (-)** / **Next (+)** to preview individual icons, or run **Sweep Key IDs** / **Sweep 1-46** to cycle icons every 2 seconds on a connected cluster (when disconnected, offline `?1` packet previews are logged).
 
 ---
 

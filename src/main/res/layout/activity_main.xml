@@ -269,30 +269,9 @@
                                 android:textSize="18sp" />
                         </LinearLayout>
 
-                        <LinearLayout
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="SPEED"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="12sp" />
-                            <TextView
-                                android:id="@+id/tvSpeedValue"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="-- km/h"
-                                android:textColor="@color/accent_blue_light"
-                                android:textSize="18sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
-
                     </LinearLayout>
 
-                    <!-- Mileage stat (P3) -->
+                    <!-- Speed & Mileage Row (P3) -->
                     <View
                         android:layout_width="match_parent"
                         android:layout_height="0.5dp"
@@ -311,34 +290,71 @@
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
                             android:orientation="vertical">
-                             <TextView
-                                 android:layout_width="wrap_content"
-                                 android:layout_height="wrap_content"
-                                 android:text="MILEAGE"
-                                 android:textColor="@color/text_secondary"
-                                 android:textSize="12sp"
-                                 android:letterSpacing="0.1"
-                                 android:fontFamily="sans-serif-black" />
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="MILEAGE"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="12sp"
+                                android:letterSpacing="0.1"
+                                android:fontFamily="sans-serif-black" />
                             <LinearLayout
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:orientation="horizontal"
                                 android:gravity="bottom">
-                                 <TextView
-                                     android:id="@+id/tvMileageValue"
-                                     android:layout_width="wrap_content"
-                                     android:layout_height="wrap_content"
-                                     android:text="--"
-                                     android:textColor="@color/accent_blue_light"
-                                     android:textSize="28sp"
-                                     android:fontFamily="sans-serif-black" />
-                                 <TextView
-                                     android:layout_width="wrap_content"
-                                     android:layout_height="wrap_content"
-                                     android:text=" km/L"
-                                     android:textColor="@color/text_secondary"
-                                     android:textSize="14sp"
-                                     android:layout_marginBottom="3dp" />
+                                <TextView
+                                    android:id="@+id/tvMileageValue"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="--"
+                                    android:textColor="@color/accent_blue_light"
+                                    android:textSize="28sp"
+                                    android:fontFamily="sans-serif-black" />
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text=" km/L"
+                                    android:textColor="@color/text_secondary"
+                                    android:textSize="14sp"
+                                    android:layout_marginBottom="3dp" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical"
+                            android:gravity="end">
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="SPEED"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="12sp"
+                                android:letterSpacing="0.1"
+                                android:fontFamily="sans-serif-black" />
+                            <LinearLayout
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal"
+                                android:gravity="bottom">
+                                <TextView
+                                    android:id="@+id/tvSpeedValue"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="--"
+                                    android:textColor="@color/accent_blue_light"
+                                    android:textSize="28sp"
+                                    android:fontFamily="sans-serif-black" />
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text=" km/h"
+                                    android:textColor="@color/text_secondary"
+                                    android:textSize="14sp"
+                                    android:layout_marginBottom="3dp" />
                             </LinearLayout>
                         </LinearLayout>
                     </LinearLayout>

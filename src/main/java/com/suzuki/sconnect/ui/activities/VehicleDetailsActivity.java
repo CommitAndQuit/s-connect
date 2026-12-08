@@ -124,7 +124,7 @@ public class VehicleDetailsActivity extends AppCompatActivity {
     private void updateVehicleData(int speed, int odo, float tripA, float tripB, char gear, int fuel, float mileageKmL) {
         runOnUiThread(() -> {
             if (tvSpeedValue != null)
-                tvSpeedValue.setText(String.format("%d km/h", speed));
+                tvSpeedValue.setText(String.valueOf(speed));
             if (tvOdoValue != null)
                 tvOdoValue.setText(String.format("%,d", odo));
 

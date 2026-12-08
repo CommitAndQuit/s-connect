@@ -398,7 +398,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     private void updateVehicleData(int speed, int odo, float tripA, float tripB, char gear, int fuel, float mileageKmL) {
         runOnUiThread(() -> {
             if (tvSpeedValue != null)
-                tvSpeedValue.setText(String.format("%d km/h", speed));
+                tvSpeedValue.setText(String.valueOf(speed));
             tvOdoValue.setText(String.format("%,d", odo));
 
             // Convert 1-6 bars to percentage (roughly)
