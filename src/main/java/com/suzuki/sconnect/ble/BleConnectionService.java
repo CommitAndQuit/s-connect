@@ -54,6 +54,8 @@ public class BleConnectionService extends Service {
 
     public static final String ACTION_SEND_PACKET = "com.suzuki.sconnect.SEND_PACKET";
     public static final String EXTRA_PACKET = "packet_data";
+    public static final String EXTRA_REPEAT_COUNT = "repeat_count";
+    public static final String EXTRA_REPEAT_INTERVAL_MS = "repeat_interval_ms";
 
     public static volatile boolean isClusterReady = false;
 
@@ -84,22 +86,54 @@ public class BleConnectionService extends Service {
     private TelephonyManager telephonyManager;
     private PhoneStateListener signalListener;
 
+    private final java.util.List<Runnable> pendingRepeatRunnables = new java.util.ArrayList<>();
+
     private final android.content.BroadcastReceiver packetReceiver = new android.content.BroadcastReceiver() {
         @Override
         public void onReceive(android.content.Context context, Intent intent) {
             DebugLogger.d("Service", "onReceive called with action: " + intent.getAction());
             if (ACTION_SEND_PACKET.equals(intent.getAction())) {
                 byte[] packet = intent.getByteArrayExtra(EXTRA_PACKET);
-                if (packet != null && bluetoothGatt != null && gattCallback != null) {
-                    DebugLogger.d("Service", "Received request to send packet: " + packet.length + " bytes");
-                    gattCallback.writePacket(bluetoothGatt, packet);
+                int repeatCount = Math.max(1, Math.min(5, intent.getIntExtra(EXTRA_REPEAT_COUNT, 1)));
+                long intervalMs = Math.max(50L, intent.getLongExtra(EXTRA_REPEAT_INTERVAL_MS, 200L));
+                if (packet != null && bluetoothGatt != null && gattCallback != null && isClusterReady) {
+                    DebugLogger.d("Service", "Received request to send packet: " + packet.length + " bytes (repeat=" + repeatCount + ")");
+                    enqueuePacketWithRepeats(packet, repeatCount, intervalMs);
                 } else {
                     DebugLogger.w("Service", "Cannot send packet: " +
-                            (packet == null ? "null packet" : (bluetoothGatt == null ? "gatt null" : "callback null")));
+                            (packet == null ? "null packet" : (!isClusterReady ? "cluster not ready" : (bluetoothGatt == null ? "gatt null" : "callback null"))));
                 }
             }
         }
     };
+
+    private void enqueuePacketWithRepeats(byte[] packet, int repeatCount, long intervalMs) {
+        if (repeatCount > 1 && packet.length > 1 && (packet[1] == '2' || packet[1] == '4')) {
+            cancelPendingRepeats();
+        }
+        gattCallback.writePacket(bluetoothGatt, packet);
+        for (int i = 1; i < repeatCount; i++) {
+            final byte[] copy = packet.clone();
+            Runnable r = new Runnable() {
+                @Override
+                public void run() {
+                    pendingRepeatRunnables.remove(this);
+                    if (isClusterReady && bluetoothGatt != null && gattCallback != null) {
+                        gattCallback.writePacket(bluetoothGatt, copy);
+                    }
+                }
+            };
+            pendingRepeatRunnables.add(r);
+            heartbeatHandler.postDelayed(r, i * intervalMs);
+        }
+    }
+
+    private void cancelPendingRepeats() {
+        for (Runnable r : pendingRepeatRunnables) {
+            heartbeatHandler.removeCallbacks(r);
+        }
+        pendingRepeatRunnables.clear();
+    }
 
     @Override
     public void onCreate() {
@@ -191,6 +225,8 @@ public class BleConnectionService extends Service {
                 updateNotification("Disconnected", "");
                 broadcastStateChange("DISCONNECTED");
                 stopHeartbeat();
+                cancelPendingRepeats();
+                com.suzuki.sconnect.notifications.ClusterAlertState.getInstance().reset();
 
                 // ── P1: Save Last Parked Location ──────────────────────────────────────
                 // On disconnect, snapshot the last known GPS position so
@@ -424,8 +460,14 @@ public class BleConnectionService extends Service {
                 "Sending heartbeat #%d | time=%s battery=%s speed=%s signal=%s",
                 heartbeatCount, time, batteryStatus, speedStr, lastSignalLevel));
 
+        com.suzuki.sconnect.notifications.ClusterAlertState alertState =
+                com.suzuki.sconnect.notifications.ClusterAlertState.getInstance();
+        boolean clearMessages = alertState.consumeMessageClearFlag();
+        boolean clearMissedCalls = alertState.consumeMissedCallClearFlag();
+
         byte[] packet = SuzukiPacketBuilder.buildHeartbeatPacket(
-                batteryStatus, speedStr, lastSignalLevel, time, usesInvertedChecksum);
+                batteryStatus, speedStr, lastSignalLevel, time,
+                clearMessages, clearMissedCalls, usesInvertedChecksum);
         gattCallback.writePacket(bluetoothGatt, packet);
     }
 

@@ -5,15 +5,20 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.Person;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Parcelable;
+import android.provider.ContactsContract;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 
@@ -28,9 +33,12 @@ import com.suzuki.sconnect.ui.activities.FuelEconomyActivity;
 import com.suzuki.sconnect.utils.DebugLogger;
 import com.suzuki.sconnect.utils.NavigationStateHolder;
 
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -43,13 +51,19 @@ public class AppNotificationService extends NotificationListenerService {
     private static final String FUEL_CHANNEL_ID = "fuel_refill_channel";
     private static final int FUEL_NOTIFICATION_ID = 4201;
 
-    private static final Set<String> ALLOWED_PACKAGES = new HashSet<>(Arrays.asList(
-            "com.whatsapp",
-            "com.whatsapp.w4b", // WhatsApp Business
-            "com.google.android.apps.messaging", // Google Messages
-            "com.android.mms", // Default SMS
-            "com.samsung.android.messaging" // Samsung SMS
-    ));
+    /** NotificationListenerService.REASON_BUNDLE_DISMISSED (added in API 37). */
+    private static final int REASON_BUNDLE_DISMISSED_API_37 = 24;
+    private static final long RECENT_POST_TTL_MS = 10_000L;
+    private static final int RECENT_POST_MAX_ENTRIES = 200;
+
+    private final ClusterNotificationParser.UnreadCounter unreadCounter =
+            new ClusterNotificationParser.UnreadCounter();
+    private final Map<String, Long> recentPostedKeys = new HashMap<>();
+    private final Set<String> activeWhatsAppMissedKeys = new HashSet<>();
+    private final Set<String> activeDialerMissedKeys = new HashSet<>();
+    private final Map<String, Boolean> contactCache = new HashMap<>();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private long lastWhatsAppMissedEmitMs = 0L;
 
     private boolean isBleReceiverRegistered = false;
 
@@ -63,6 +77,11 @@ public class AppNotificationService extends NotificationListenerService {
             if ("READY".equals(state)) {
                 syncActiveGoogleMapsNavigation();
             } else if ("DISCONNECTED".equals(state)) {
+                // Drop per-notification bookkeeping so stale keys cannot clear a
+                // fresh alert after the cluster reconnects.
+                activeWhatsAppMissedKeys.clear();
+                activeDialerMissedKeys.clear();
+                recentPostedKeys.clear();
                 stopNavigationServiceIfRunning();
             }
         }
@@ -102,9 +121,10 @@ public class AppNotificationService extends NotificationListenerService {
             return;
         }
 
-        boolean isAllowedMessaging = ALLOWED_PACKAGES.contains(packageName);
+        boolean isWhatsApp = ClusterNotificationParser.isWhatsAppPackage(packageName);
+        boolean isDialer = ClusterNotificationParser.isDialerPackage(packageName);
         boolean isHpPayApp = HpPayNotificationParser.isHpPayPackage(packageName);
-        if (!isAllowedMessaging && !isHpPayApp) {
+        if (!isWhatsApp && !isDialer && !isHpPayApp) {
             return;
         }
 
@@ -113,60 +133,117 @@ public class AppNotificationService extends NotificationListenerService {
             return;
         }
 
-        // Ignore ongoing/permanent and group summary notifications
-        if ((notification.flags & Notification.FLAG_ONGOING_EVENT) != 0
-                || (notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0) {
-            return;
-        }
-
         Bundle extras = notification.extras != null ? notification.extras : Bundle.EMPTY;
         String title = charSeqToString(extras.getCharSequence(Notification.EXTRA_TITLE));
         String body = extractBestNotificationBody(extras);
+        boolean isGroupSummary = (notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0;
+        boolean isOngoing = (notification.flags & Notification.FLAG_ONGOING_EVENT) != 0;
 
-        handleHpPayNotification(packageName, title, body, sbn.getPostTime());
-
-        if (!isAllowedMessaging) {
+        if (isHpPayApp && !isOngoing && !isGroupSummary) {
+            handleHpPayNotification(packageName, title, body, sbn.getPostTime());
             return;
         }
 
-        String text = charSeqToString(extras.getCharSequence(Notification.EXTRA_TEXT));
+        handleClusterNotification(sbn, classifyNotification(sbn));
+    }
 
-        DebugLogger.d(TAG, "Posted: " + packageName + " - " + title);
+    private ClusterNotificationParser.ParsedNotification classifyNotification(StatusBarNotification sbn) {
+        Notification notification = sbn.getNotification();
+        if (notification == null) {
+            return new ClusterNotificationParser.ParsedNotification(
+                    ClusterNotificationParser.EventKind.NONE, "");
+        }
+        Bundle extras = notification.extras != null ? notification.extras : Bundle.EMPTY;
+        String title = charSeqToString(extras.getCharSequence(Notification.EXTRA_TITLE));
+        String body = extractBestNotificationBody(extras);
+        boolean isGroupSummary = (notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0;
+        boolean isOngoing = (notification.flags & Notification.FLAG_ONGOING_EVENT) != 0;
+        return ClusterNotificationParser.classify(
+                sbn.getPackageName(),
+                notification.category,
+                notification.flags,
+                isGroupSummary,
+                isOngoing,
+                title,
+                body,
+                extractLatestMessagingSender(extras),
+                extras.containsKey("isGroupCall"),
+                extras.containsKey("video_call"));
+    }
 
-        int type = 1; // SMS/Default
-        if (packageName.contains("whatsapp")) {
-            type = 2;
-        } else if (packageName.toLowerCase().contains("calendar")) {
-            type = 3;
+    private static boolean isCallEvent(ClusterNotificationParser.EventKind kind) {
+        return kind == ClusterNotificationParser.EventKind.WHATSAPP_INCOMING_CALL
+                || kind == ClusterNotificationParser.EventKind.WHATSAPP_ONGOING_CALL
+                || kind == ClusterNotificationParser.EventKind.WHATSAPP_MISSED_CALL
+                || kind == ClusterNotificationParser.EventKind.DIALER_ACTIVE_CALL
+                || kind == ClusterNotificationParser.EventKind.DIALER_MISSED_CALL;
+    }
+
+    @Override
+    public void onNotificationRemoved(StatusBarNotification sbn, RankingMap rankingMap, int reason) {
+        if (sbn == null) {
+            return;
+        }
+        String packageName = sbn.getPackageName();
+        if (GoogleMapsNotificationParser.GOOGLE_MAPS_PACKAGE.equals(packageName)) {
+            onNotificationRemoved(sbn);
+            return;
         }
 
-        SharedPreferences prefs = getSharedPreferences("SConnectPrefs", MODE_PRIVATE);
-        boolean usesInvertedChecksum = prefs.getBoolean("usesInvertedChecksum", false);
+        ClusterAlertState state = ClusterAlertState.getInstance();
+        ClusterNotificationParser.ParsedNotification removed = classifyNotification(sbn);
+        boolean callRemoval = isCallEvent(removed.kind);
 
-        int count = 1;
-        try {
-            StatusBarNotification[] active = getActiveNotifications();
-            int c = 0;
-            if (active != null) {
-                for (StatusBarNotification n : active) {
-                    if (packageName.equals(n.getPackageName())) {
-                        c++;
-                    }
-                }
-            }
-            if (c > 0) {
-                count = c;
-            }
-        } catch (Exception ignored) {
+        // A dismissed call notification is itself a definitive end-of-ring event.
+        // Clear the guard instead of letting it suppress every later removal.
+        if (state.isCallGuardActive() && !callRemoval) {
+            return;
+        }
+        if (callRemoval) {
+            state.setCallGuardActive(false);
         }
 
-        String display = !title.isEmpty() ? title : (!text.isEmpty() ? text : "Message");
-        byte[] packet = SuzukiPacketBuilder.buildNotificationPacket(display, count, type, usesInvertedChecksum);
+        boolean bundleDismissed = Build.VERSION.SDK_INT >= 37
+                && reason == REASON_BUNDLE_DISMISSED_API_37;
+        if (bundleDismissed) {
+            return;
+        }
 
-        Intent intent = new Intent(BleConnectionService.ACTION_SEND_PACKET);
-        intent.putExtra(BleConnectionService.EXTRA_PACKET, packet);
-        intent.setPackage(getPackageName());
-        sendBroadcast(intent);
+        String key = sbn.getKey();
+        if (key != null && activeWhatsAppMissedKeys.remove(key)) {
+            int remaining = state.removeWhatsAppMissedCall(key);
+            if (remaining == 0 && BleConnectionService.isClusterReady) {
+                boolean usesInverted = ClusterAlertPrefs.usesInvertedChecksum(this);
+                state.pulseClearMissedCall(usesInverted);
+                sendClusterPacket(SuzukiPacketBuilder.buildMissedCallPacket("", 0, 'W', usesInverted), 3);
+            }
+            return;
+        }
+
+        if (key != null && activeDialerMissedKeys.remove(key)) {
+            state.setCellularMissedCount(0);
+            if (BleConnectionService.isClusterReady) {
+                boolean usesInverted = ClusterAlertPrefs.usesInvertedChecksum(this);
+                state.pulseClearMissedCall(usesInverted);
+                sendClusterPacket(SuzukiPacketBuilder.buildMissedCallPacket("", 0, 'N', usesInverted), 3);
+            }
+            return;
+        }
+
+        // Only an actual message notification should update/clear the message display.
+        if (removed.kind == ClusterNotificationParser.EventKind.WHATSAPP_MESSAGE
+                && ClusterNotificationParser.isWhatsAppPackage(packageName)
+                && BleConnectionService.isClusterReady
+                && ClusterAlertPrefs.isWhatsAppMessagesEnabled(this)) {
+            int remainingCount = recalculateActiveWhatsAppCount();
+            String latestSender = findLatestActiveWhatsAppSender();
+            boolean usesInverted = ClusterAlertPrefs.usesInvertedChecksum(this);
+            sendClusterPacket(SuzukiPacketBuilder.buildNotificationPacket(
+                    latestSender, remainingCount, 'W', true, usesInverted), 1);
+            if (remainingCount == 0) {
+                ClusterAlertState.getInstance().pulseClearMessages();
+            }
+        }
     }
 
     @Override
@@ -191,6 +268,284 @@ public class AppNotificationService extends NotificationListenerService {
             arrived.setPackage(getPackageName());
             sendBroadcast(arrived);
         }
+    }
+
+    private void handleClusterNotification(StatusBarNotification sbn,
+            ClusterNotificationParser.ParsedNotification parsed) {
+        if (parsed.kind == ClusterNotificationParser.EventKind.NONE) {
+            return;
+        }
+
+        ClusterAlertState alertState = ClusterAlertState.getInstance();
+        boolean usesInverted = ClusterAlertPrefs.usesInvertedChecksum(this);
+
+        switch (parsed.kind) {
+            case DIALER_ACTIVE_CALL:
+                alertState.setLastDialerCaller(parsed.senderName, System.currentTimeMillis());
+                break;
+
+            case DIALER_MISSED_CALL:
+                if (sbn.getKey() != null) {
+                    activeDialerMissedKeys.add(sbn.getKey());
+                }
+                break;
+
+            case WHATSAPP_INCOMING_CALL:
+                alertState.setCallGuardActive(true);
+                if (BleConnectionService.isClusterReady
+                        && ClusterAlertPrefs.isWhatsAppCallsEnabled(this)) {
+                    sendClusterPacket(SuzukiPacketBuilder.buildCallPacket(
+                            parsed.senderName, 'W', 1, usesInverted), 3);
+                }
+                break;
+
+            case WHATSAPP_ONGOING_CALL:
+                alertState.setCallGuardActive(false);
+                if (BleConnectionService.isClusterReady
+                        && ClusterAlertPrefs.isWhatsAppCallsEnabled(this)) {
+                    sendClusterPacket(SuzukiPacketBuilder.buildCallPacket(
+                            parsed.senderName, 'W', 2, usesInverted), 3);
+                }
+                break;
+
+            case WHATSAPP_MISSED_CALL:
+                mainHandler.postDelayed(() -> alertState.setCallGuardActive(false), 1000L);
+                long now = System.currentTimeMillis();
+                if (now - lastWhatsAppMissedEmitMs < 1000L) {
+                    return;
+                }
+                lastWhatsAppMissedEmitMs = now;
+                String missedKey = sbn.getKey();
+                if (missedKey != null) {
+                    activeWhatsAppMissedKeys.add(missedKey);
+                }
+                int missedCount = alertState.addWhatsAppMissedCall(missedKey);
+                if (BleConnectionService.isClusterReady
+                        && ClusterAlertPrefs.isWhatsAppCallsEnabled(this)
+                        && ClusterAlertPrefs.isMissedCallsEnabled(this)) {
+                    sendClusterPacket(SuzukiPacketBuilder.buildMissedCallPacket(
+                            parsed.senderName, missedCount, 'W', usesInverted), 3);
+                }
+                break;
+
+            case WHATSAPP_MESSAGE:
+                if (!BleConnectionService.isClusterReady
+                        || !ClusterAlertPrefs.isWhatsAppMessagesEnabled(this)) {
+                    return;
+                }
+                if (ClusterAlertPrefs.isSavedContactsOnly(this) && !isSavedContact(parsed.senderName)) {
+                    DebugLogger.d(TAG, "Ignoring unsaved WhatsApp sender: " + parsed.senderName);
+                    return;
+                }
+                String key = sbn.getKey();
+                if (key != null) {
+                    long nowMsg = System.currentTimeMillis();
+                    Long lastPost = recentPostedKeys.get(key);
+                    if (lastPost != null && (nowMsg - lastPost) < 1000L) {
+                        return;
+                    }
+                    pruneRecentPostedKeys(nowMsg);
+                    recentPostedKeys.put(key, nowMsg);
+                }
+                alertState.clearMessagePulse();
+                int totalCount = Math.max(1, recalculateActiveWhatsAppCount());
+                sendClusterPacket(SuzukiPacketBuilder.buildNotificationPacket(
+                        parsed.senderName, totalCount, 'W', false, usesInverted), 1);
+                break;
+
+            case NONE:
+            default:
+                break;
+        }
+    }
+
+    private int recalculateActiveWhatsAppCount() {
+        List<ClusterNotificationParser.ActiveMessageEntry> entries = new ArrayList<>();
+        try {
+            StatusBarNotification[] active = getActiveNotifications();
+            if (active != null) {
+                for (StatusBarNotification sbn : active) {
+                    if (!ClusterNotificationParser.isWhatsAppPackage(sbn.getPackageName())) {
+                        continue;
+                    }
+                    Notification n = sbn.getNotification();
+                    if (n == null || (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0
+                            || (n.flags & Notification.FLAG_ONGOING_EVENT) != 0) {
+                        continue;
+                    }
+                    Bundle extras = n.extras != null ? n.extras : Bundle.EMPTY;
+                    String title = charSeqToString(extras.getCharSequence(Notification.EXTRA_TITLE));
+                    String body = extractBestNotificationBody(extras);
+                    ClusterNotificationParser.ParsedNotification p = ClusterNotificationParser.classify(
+                            sbn.getPackageName(), n.category, n.flags, false, false,
+                            title, body, extractLatestMessagingSender(extras),
+                            extras.containsKey("isGroupCall"), extras.containsKey("video_call"));
+                    if (p.kind != ClusterNotificationParser.EventKind.WHATSAPP_MESSAGE) {
+                        continue;
+                    }
+                    entries.add(new ClusterNotificationParser.ActiveMessageEntry(
+                            sbn.getKey(), sbn.getPostTime(), extractMessageFingerprints(extras, sbn.getPostTime())));
+                }
+            }
+        } catch (Exception e) {
+            DebugLogger.w(TAG, "Error recalculating WhatsApp unread count: " + e.getMessage());
+        }
+        return unreadCounter.recalculate(entries);
+    }
+
+    private String findLatestActiveWhatsAppSender() {
+        long latestPost = 0L;
+        String latestSender = "";
+        try {
+            StatusBarNotification[] active = getActiveNotifications();
+            if (active != null) {
+                for (StatusBarNotification sbn : active) {
+                    if (!ClusterNotificationParser.isWhatsAppPackage(sbn.getPackageName())) {
+                        continue;
+                    }
+                    Notification n = sbn.getNotification();
+                    if (n == null || (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0
+                            || (n.flags & Notification.FLAG_ONGOING_EVENT) != 0) {
+                        continue;
+                    }
+                    Bundle extras = n.extras != null ? n.extras : Bundle.EMPTY;
+                    String title = charSeqToString(extras.getCharSequence(Notification.EXTRA_TITLE));
+                    String sender = extractLatestMessagingSender(extras);
+                    String resolved = !sender.isEmpty() ? sender
+                            : ClusterNotificationParser.stripGroupCountSuffix(title);
+                    if (!resolved.isEmpty() && sbn.getPostTime() > latestPost) {
+                        latestPost = sbn.getPostTime();
+                        latestSender = resolved;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return latestSender;
+    }
+
+    private List<String> extractMessageFingerprints(Bundle extras, long postTimeMs) {
+        List<String> list = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            Parcelable[] messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES);
+            if (messages != null && messages.length > 0) {
+                for (Parcelable p : messages) {
+                    if (p instanceof Bundle) {
+                        Bundle b = (Bundle) p;
+                        list.add("msg:" + charSeqToString(b.getCharSequence("text")) + "@" + b.getLong("time"));
+                    }
+                }
+                if (!list.isEmpty()) {
+                    return list;
+                }
+            }
+        }
+        CharSequence[] lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+        if (lines != null && lines.length > 0) {
+            for (CharSequence line : lines) {
+                list.add("line:" + charSeqToString(line));
+            }
+            return list;
+        }
+        int unread = extras.getInt("android.conversationUnreadMessageCount", 0);
+        if (unread > 0) {
+            for (int i = 0; i < unread; i++) {
+                list.add("conv:" + i);
+            }
+            return list;
+        }
+        list.add("single:" + postTimeMs + ":" + charSeqToString(extras.getCharSequence(Notification.EXTRA_TEXT)));
+        return list;
+    }
+
+    private boolean isSavedContact(String nameOrNumber) {
+        if (nameOrNumber == null || nameOrNumber.trim().isEmpty()) {
+            return false;
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS)
+                != PackageManager.PERMISSION_GRANTED) {
+            return true;
+        }
+        String key = nameOrNumber.trim();
+        Boolean cached = contactCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        if (contactCache.size() > 500) {
+            contactCache.clear();
+        }
+        boolean found = false;
+        try {
+            Uri lookupUri = Uri.withAppendedPath(
+                    ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(key));
+            try (Cursor c = getContentResolver().query(
+                    lookupUri, new String[]{ContactsContract.PhoneLookup.DISPLAY_NAME}, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    found = true;
+                }
+            }
+            if (!found) {
+                try (Cursor c = getContentResolver().query(
+                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                        new String[]{ContactsContract.CommonDataKinds.Phone.NUMBER},
+                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " LIKE ?",
+                        new String[]{"%" + key + "%"},
+                        null)) {
+                    if (c != null && c.moveToFirst()) {
+                        found = true;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            DebugLogger.w(TAG, "Contact lookup failed: " + e.getMessage());
+            return true;
+        }
+        contactCache.put(key, found);
+        return found;
+    }
+
+    private static String extractLatestMessagingSender(Bundle extras) {
+        if (extras == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return "";
+        }
+        Parcelable[] messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES);
+        if (messages == null || messages.length == 0) {
+            return "";
+        }
+        Parcelable last = messages[messages.length - 1];
+        if (!(last instanceof Bundle)) {
+            return "";
+        }
+        Bundle msg = (Bundle) last;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Parcelable personParcel = msg.getParcelable("sender_person");
+            if (personParcel instanceof Person) {
+                CharSequence name = ((Person) personParcel).getName();
+                if (name != null && !name.toString().trim().isEmpty()) {
+                    return name.toString().trim();
+                }
+            }
+        }
+        return charSeqToString(msg.getCharSequence("sender"));
+    }
+
+    private void pruneRecentPostedKeys(long nowMs) {
+        recentPostedKeys.entrySet().removeIf(entry -> nowMs - entry.getValue() > RECENT_POST_TTL_MS);
+        if (recentPostedKeys.size() > RECENT_POST_MAX_ENTRIES) {
+            recentPostedKeys.clear();
+        }
+    }
+
+    private void sendClusterPacket(byte[] packet, int repeatCount) {
+        if (packet == null) {
+            return;
+        }
+        Intent intent = new Intent(BleConnectionService.ACTION_SEND_PACKET);
+        intent.putExtra(BleConnectionService.EXTRA_PACKET, packet);
+        intent.putExtra(BleConnectionService.EXTRA_REPEAT_COUNT, repeatCount);
+        intent.putExtra(BleConnectionService.EXTRA_REPEAT_INTERVAL_MS, 200L);
+        intent.setPackage(getPackageName());
+        sendBroadcast(intent);
     }
 
     private void handleGoogleMapsPosted(StatusBarNotification sbn) {

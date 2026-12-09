@@ -14,6 +14,44 @@ public class SuzukiPacketBuilder {
     private static final int PACKET_SIZE = 30;
 
     /**
+     * Sanitizes text for the Suzuki instrument cluster's ASCII display:
+     * strips Unicode format/direction chars (e.g. WhatsApp LTR/RTL marks),
+     * strips '+' and spaces from phone-number-like strings, replaces
+     * punctuation and non-ASCII characters with spaces, collapses whitespace,
+     * and truncates to {@code maxLength} ASCII bytes.
+     */
+    public static String sanitizeForCluster(String text, int maxLength) {
+        if (text == null || text.isEmpty() || maxLength <= 0) {
+            return "";
+        }
+        String cleaned = text.replaceAll("\\p{Cf}", "");
+        if (cleaned.matches("[0-9+\\- ]{7,}")) {
+            cleaned = cleaned.replace("+", "").replace(" ", "");
+        } else {
+            cleaned = cleaned.replaceAll("[!#&$%'(;)<=>?@`{|}~.^,]", " ");
+            StringBuilder ascii = new StringBuilder(cleaned.length());
+            for (int i = 0; i < cleaned.length(); i++) {
+                char c = cleaned.charAt(i);
+                ascii.append((c >= 0x20 && c <= 0x7E) ? c : ' ');
+            }
+            cleaned = ascii.toString().replaceAll(" +", " ").trim();
+        }
+        if (cleaned.length() > maxLength) {
+            return cleaned.substring(0, maxLength).trim();
+        }
+        return cleaned;
+    }
+
+    private static byte[] toFixedAsciiBytes(String text, int length) {
+        byte[] out = new byte[length];
+        if (text != null && !text.isEmpty()) {
+            byte[] src = text.getBytes(StandardCharsets.US_ASCII);
+            System.arraycopy(src, 0, out, 0, Math.min(src.length, length));
+        }
+        return out;
+    }
+
+    /**
      * Construct Identification Packet (?6)
      * Sent ONCE after connection
      * 
@@ -100,14 +138,18 @@ public class SuzukiPacketBuilder {
      */
     public static byte[] buildHeartbeatPacket(String batteryStatus, String speed, String signal,
             String time, boolean usesInvertedChecksum) {
+        return buildHeartbeatPacket(batteryStatus, speed, signal, time, false, false, usesInvertedChecksum);
+    }
+
+    public static byte[] buildHeartbeatPacket(String batteryStatus, String speed, String signal, String time, boolean clearMessagesFlag, boolean clearMissedCallsFlag, boolean usesInvertedChecksum) {
         DebugLogger.d("PacketBuilder", "Building ?3 heartbeat packet");
         DebugLogger.d("PacketBuilder", "  Battery: " + batteryStatus);
         DebugLogger.d("PacketBuilder", "  Speed:   " + speed);
         DebugLogger.d("PacketBuilder", "  Signal:  " + signal);
         DebugLogger.d("PacketBuilder", "  Time:    " + time);
+        DebugLogger.d("PacketBuilder", "  ClearMsg: " + clearMessagesFlag + ", ClearMissed: " + clearMissedCallsFlag);
         DebugLogger.d("PacketBuilder", "  Checksum: " + (usesInvertedChecksum ? "INVERTED" : "DIRECT"));
 
-        // Validate / sanitize inputs
         if (batteryStatus == null || batteryStatus.length() < 2) batteryStatus = "1N";
         if (speed == null || speed.length() != 3) speed = "000";
         if (signal == null || signal.isEmpty()) signal = "1";
@@ -116,16 +158,12 @@ public class SuzukiPacketBuilder {
         byte[] packet = new byte[PACKET_SIZE];
 
         try {
-            // Build the 30-byte string skeleton:
-            // "?3" + battery(2) + speed(3) + signal(1) + time(6) + 16 zeros = 30 chars
             String payload = "?3" + batteryStatus + speed + signal + time + "0000000000000000";
             byte[] payloadBytes = payload.getBytes(StandardCharsets.UTF_8);
             System.arraycopy(payloadBytes, 0, packet, 0, Math.min(payloadBytes.length, PACKET_SIZE));
 
-            // [0] Header
             packet[0] = HEADER;
 
-            // [4-6] Speed bytes: set to 0xFF when speed is 0 (matches decompiled logic)
             int speedVal = 0;
             try { speedVal = Integer.parseInt(speed); } catch (NumberFormatException ignored) {}
             if (speedVal == 0) {
@@ -134,38 +172,30 @@ public class SuzukiPacketBuilder {
                 packet[6] = (byte) 0xFF;
             }
 
-            // [7] Signal byte: set to 0x00 when no signal (matches decompiled: if H=="0" iArr[7]=0)
             if ("0".equals(signal)) {
                 packet[7] = (byte) 0x00;
             }
 
-            // [8-13] Time bytes: 0xFF when time is unset
             if ("000000".equals(time)) {
                 for (int i = 8; i <= 13; i++) {
                     packet[i] = (byte) 0xFF;
                 }
             }
 
-            // [14-15] Notification flags (N = No notification pending)
-            packet[14] = (byte) 'N';
-            packet[15] = (byte) 'N';
+            packet[14] = clearMessagesFlag ? (byte) 'Y' : (byte) 'N';
+            packet[15] = clearMissedCallsFlag ? (byte) 'Y' : (byte) 'N';
 
-            // [16-27] Padding
             for (int i = 16; i <= 27; i++) {
                 packet[i] = (byte) 0xFF;
             }
 
-            // [28-29] Checksum + Footer
             packet[28] = calculateChecksum(packet, usesInvertedChecksum);
             packet[29] = FOOTER;
 
-            DebugLogger.d("PacketBuilder", "  Checksum: 0x" + String.format("%02X", packet[28]));
             DebugLogger.logPacket("PacketBuilder", "Built ?3 packet", packet);
-
         } catch (Exception e) {
             DebugLogger.e("PacketBuilder", "Error building heartbeat packet", e);
         }
-
         return packet;
     }
 
@@ -259,39 +289,28 @@ public class SuzukiPacketBuilder {
      * @param usesInvertedChecksum Checksum type
      */
     public static byte[] buildCallPacket(String name, int status, boolean usesInvertedChecksum) {
+        return buildCallPacket(name, 'N', status, usesInvertedChecksum);
+    }
+
+    public static byte[] buildCallPacket(String name, char channelType, int status, boolean usesInvertedChecksum) {
         DebugLogger.d("PacketBuilder", "Building ?2 call packet");
-        DebugLogger.d("PacketBuilder", "  Name: " + name + ", Status: " + status);
+        DebugLogger.d("PacketBuilder", "  Name: " + name + ", Channel: " + channelType + ", Status: " + status);
 
         byte[] packet = new byte[PACKET_SIZE];
         try {
-            // Sanitize name
-            if (name == null || name.isEmpty()) {
-                name = "Unknown";
+            String sanitized = sanitizeForCluster(name, 20);
+            if (sanitized.isEmpty()) {
+                sanitized = "Unknown";
             }
-            name = name.replace("+", "");
 
-            // Pad name to exactly 20 characters (decompiled: length <= 20, pad with \u0000)
-            StringBuilder sb = new StringBuilder(name);
-            while (sb.length() < 20) {
-                sb.append('\u0000');
-            }
-            String paddedName = sb.length() > 20 ? sb.substring(0, 20) : sb.toString();
+            packet[0] = HEADER;
+            packet[1] = (byte) '2';
+            byte[] nameBytes = toFixedAsciiBytes(sanitized, 20);
+            System.arraycopy(nameBytes, 0, packet, 2, 20);
 
-            // Build payload: "?2" + name(20) + "N1" + padding
-            // Status: 1 = incoming (char '1'), 2 = offhook (char '2')
-            char statusChar = (status == 2) ? '2' : '1';
-            String payload = "?2" + paddedName + "N" + statusChar + "\u0000\u0000\u0000\u0000\u0000";
-            byte[] payloadBytes = payload.getBytes(StandardCharsets.UTF_8);
+            packet[22] = (byte) channelType; // 'N' = cellular, 'W' = WhatsApp
+            packet[23] = (status == 2) ? (byte) '2' : (byte) '1';
 
-            // Copy to packet
-            System.arraycopy(payloadBytes, 0, packet, 0, Math.min(payloadBytes.length, PACKET_SIZE));
-
-            // Overwrite control bytes
-            packet[0] = HEADER; // 0xA5
-            packet[22] = (byte) 'N'; // 0x4E - Call type indicator
-            packet[23] = (byte) statusChar; // '1' or '2'
-
-            // Padding bytes 24-27
             for (int i = 24; i <= 27; i++) {
                 packet[i] = (byte) 0xFF;
             }
@@ -325,36 +344,29 @@ public class SuzukiPacketBuilder {
      * @param usesInvertedChecksum Checksum type
      */
     public static byte[] buildMissedCallPacket(String name, int count, boolean usesInvertedChecksum) {
+        return buildMissedCallPacket(name, count, 'N', usesInvertedChecksum);
+    }
+
+    public static byte[] buildMissedCallPacket(String name, int count, char channelType, boolean usesInvertedChecksum) {
         DebugLogger.d("PacketBuilder", "Building ?4 missed call packet");
-        DebugLogger.d("PacketBuilder", "  Name: " + name + ", Count: " + count);
+        DebugLogger.d("PacketBuilder", "  Name: " + name + ", Count: " + count + ", Channel: " + channelType);
 
         byte[] packet = new byte[PACKET_SIZE];
         try {
-            // Sanitize
-            if (name == null || name.isEmpty()) {
-                name = "Unknown";
+            String sanitized = sanitizeForCluster(name, 20);
+            if (sanitized.isEmpty() && count > 0) {
+                sanitized = "Unknown";
             }
-            name = name.replace("+", "");
 
-            // Pad name to 22 chars
-            StringBuilder sb = new StringBuilder(name);
-            while (sb.length() < 22) {
-                sb.append('\u0000');
-            }
-            String paddedName = sb.length() > 22 ? sb.substring(0, 22) : sb.toString();
-
-            // Build payload: "?4" + name(22) + padding
-            String payload = "?4" + paddedName + "\u0000\u0000\u0000\u0000\u0000";
-            byte[] payloadBytes = payload.getBytes(StandardCharsets.UTF_8);
-            System.arraycopy(payloadBytes, 0, packet, 0, Math.min(payloadBytes.length, PACKET_SIZE));
-
-            // Overwrite control bytes
             packet[0] = HEADER;
+            packet[1] = (byte) '4';
             packet[2] = (byte) 0xFF;
-            packet[3] = (byte) count; // Missed call count
+            packet[3] = (byte) Math.max(0, Math.min(255, count));
 
-            packet[24] = (byte) 'N'; // Type indicator
+            byte[] nameBytes = toFixedAsciiBytes(sanitized, 20);
+            System.arraycopy(nameBytes, 0, packet, 4, 20);
 
+            packet[24] = (byte) channelType; // 'N' = cellular, 'W' = WhatsApp
             for (int i = 25; i <= 27; i++) {
                 packet[i] = (byte) 0xFF;
             }
@@ -391,66 +403,50 @@ public class SuzukiPacketBuilder {
      * @param type  1=SMS, 2=WhatsApp, 3=Calendar
      */
     public static byte[] buildNotificationPacket(String title, int count, int type, boolean usesInvertedChecksum) {
+        char channelType;
+        switch (type) {
+            case 2:
+                channelType = 'W';
+                break;
+            case 3:
+                channelType = 'X';
+                break;
+            default:
+                channelType = 'N';
+                break;
+        }
+        return buildNotificationPacket(title, count, channelType, false, usesInvertedChecksum);
+    }
+
+    public static byte[] buildNotificationPacket(String title, int count, char channelType, boolean isRemoval,
+            boolean usesInvertedChecksum) {
         DebugLogger.d("PacketBuilder", "Building ?5 notification packet");
-        DebugLogger.d("PacketBuilder", "  Title: " + title + ", Count: " + count + ", Type: " + type);
+        DebugLogger.d("PacketBuilder", "  Title: " + title + ", Count: " + count + ", Channel: " + channelType
+                + ", Removal: " + isRemoval);
 
         byte[] packet = new byte[PACKET_SIZE];
         try {
-            // Sanitize title
-            if (title == null) {
-                title = "Message";
-            }
-            title = title.replace("+", "");
-
-            // Determine type character
-            String typeChar;
-            switch (type) {
-                case 2:
-                    typeChar = "W";
-                    break; // WhatsApp
-                case 3:
-                    typeChar = "X";
-                    break; // Calendar
-                default:
-                    typeChar = "N";
-                    break; // SMS/Default
+            String sanitized = sanitizeForCluster(title, 20);
+            if (sanitized.isEmpty() && !isRemoval && count > 0) {
+                sanitized = "Message";
             }
 
-            // Decompiled logic: pad title to 24 chars (length <= 23 means pad until length
-            // = 24)
-            // Then append typeChar + padding
-            StringBuilder sb = new StringBuilder(title);
-            while (sb.length() < 24) {
-                sb.append('\u0000');
-            }
-            String paddedTitle = sb.length() > 24 ? sb.substring(0, 24) : sb.toString();
+            packet[0] = HEADER;
+            packet[1] = (byte) '5';
+            packet[2] = (byte) 0xFF;
+            packet[3] = isRemoval ? (byte) 'N' : (byte) 'Y';
+            packet[4] = (byte) Math.max(0, Math.min(255, count));
 
-            // Build initial string: "?5" + paddedTitle(24) + typeChar + padding
-            // Total: 2 + 24 + 1 + 3 = 30 bytes
-            String payload = "?5" + paddedTitle + typeChar + "\u0000\u0000\u0000";
-            byte[] payloadBytes = payload.getBytes(StandardCharsets.UTF_8);
+            byte[] titleBytes = toFixedAsciiBytes(sanitized, 20);
+            System.arraycopy(titleBytes, 0, packet, 5, 20);
 
-            // Copy to packet (this puts title starting at byte 2)
-            System.arraycopy(payloadBytes, 0, packet, 0, Math.min(payloadBytes.length, PACKET_SIZE));
-
-            // Now overwrite specific control bytes (this is what decompiled does!)
-            packet[0] = HEADER; // 0xA5, overwrites '?'
-            packet[2] = (byte) 0xFF; // Overwrites title[0]
-            packet[3] = (byte) 89; // 'Y', overwrites title[1]
-            packet[4] = (byte) count; // Count, overwrites title[2]
-
-            // The actual displayable title starts at byte 5 and goes to ~24
-            // So effectively title[3:] is what gets displayed (first 3 chars are lost to
-            // control bytes)
-
-            packet[25] = (byte) type; // Message type (1=SMS, 2=WA, etc)
+            packet[25] = (byte) channelType; // 'N'=SMS, 'W'=WhatsApp, 'X'=Calendar
             packet[26] = (byte) 0xFF;
             packet[27] = (byte) 0xFF;
             packet[28] = calculateChecksum(packet, usesInvertedChecksum);
             packet[29] = FOOTER;
 
             DebugLogger.logPacket("PacketBuilder", "Built ?5 packet", packet);
-
         } catch (Exception e) {
             DebugLogger.e("PacketBuilder", "Error building notification packet", e);
         }

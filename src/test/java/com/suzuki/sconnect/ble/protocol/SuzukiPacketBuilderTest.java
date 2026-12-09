@@ -128,4 +128,77 @@ public class SuzukiPacketBuilderTest {
         assertEquals('0', packet[21]);
         assertEquals('M', packet[22]);
     }
+
+    @Test
+    public void testBuildCallPacket_cellularAndWhatsApp() {
+        byte[] cellular = SuzukiPacketBuilder.buildCallPacket("+91 98765 43210", 'N', 1, false);
+        assertEquals(30, cellular.length);
+        assertEquals((byte) 0xA5, cellular[0]);
+        assertEquals((byte) '2', cellular[1]);
+        assertEquals('9', cellular[2]);
+        assertEquals('1', cellular[3]);
+        assertEquals((byte) 'N', cellular[22]);
+        assertEquals((byte) '1', cellular[23]);
+        assertEquals((byte) 0x7F, cellular[29]);
+
+        byte[] waOngoing = SuzukiPacketBuilder.buildCallPacket("Rahul Sharma", 'W', 2, false);
+        assertEquals((byte) 'W', waOngoing[22]);
+        assertEquals((byte) '2', waOngoing[23]);
+        assertEquals('R', waOngoing[2]);
+    }
+
+    @Test
+    public void testBuildMissedCallPacket_preservesFullNameAndClear() {
+        byte[] missed = SuzukiPacketBuilder.buildMissedCallPacket("John", 3, 'N', false);
+        assertEquals(30, missed.length);
+        assertEquals((byte) 0xA5, missed[0]);
+        assertEquals((byte) '4', missed[1]);
+        assertEquals((byte) 0xFF, missed[2]);
+        assertEquals((byte) 3, missed[3]);
+        assertEquals('J', missed[4]);
+        assertEquals('o', missed[5]);
+        assertEquals('h', missed[6]);
+        assertEquals('n', missed[7]);
+        assertEquals((byte) 'N', missed[24]);
+        assertEquals((byte) 0x7F, missed[29]);
+
+        byte[] waClear = SuzukiPacketBuilder.buildMissedCallPacket("", 0, 'W', false);
+        assertEquals((byte) 0, waClear[3]);
+        assertEquals((byte) 0, waClear[4]);
+        assertEquals((byte) 'W', waClear[24]);
+    }
+
+    @Test
+    public void testBuildNotificationPacket_preservesSenderAndAsciiType() {
+        byte[] waMsg = SuzukiPacketBuilder.buildNotificationPacket("\u200EMom 😊", 2, 'W', false, false);
+        assertEquals(30, waMsg.length);
+        assertEquals((byte) 0xA5, waMsg[0]);
+        assertEquals((byte) '5', waMsg[1]);
+        assertEquals((byte) 0xFF, waMsg[2]);
+        assertEquals((byte) 'Y', waMsg[3]);
+        assertEquals((byte) 2, waMsg[4]);
+        assertEquals('M', waMsg[5]);
+        assertEquals('o', waMsg[6]);
+        assertEquals('m', waMsg[7]);
+        assertEquals((byte) 'W', waMsg[25]);
+        assertEquals((byte) 0xFF, waMsg[26]);
+        assertEquals((byte) 0xFF, waMsg[27]);
+        assertEquals((byte) 0x7F, waMsg[29]);
+
+        byte[] cleared = SuzukiPacketBuilder.buildNotificationPacket("", 0, 'W', true, false);
+        assertEquals((byte) 'N', cleared[3]);
+        assertEquals((byte) 0, cleared[4]);
+        assertEquals((byte) 'W', cleared[25]);
+    }
+
+    @Test
+    public void testBuildHeartbeatPacket_clearFlags() {
+        byte[] normal = SuzukiPacketBuilder.buildHeartbeatPacket("3N", "000", "2", "120000", false, false, false);
+        assertEquals((byte) 'N', normal[14]);
+        assertEquals((byte) 'N', normal[15]);
+
+        byte[] clearBoth = SuzukiPacketBuilder.buildHeartbeatPacket("3N", "000", "2", "120000", true, true, false);
+        assertEquals((byte) 'Y', clearBoth[14]);
+        assertEquals((byte) 'Y', clearBoth[15]);
+    }
 }
