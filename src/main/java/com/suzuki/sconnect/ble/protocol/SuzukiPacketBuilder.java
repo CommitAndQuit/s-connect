@@ -121,7 +121,8 @@ public class SuzukiPacketBuilder {
      *   [0]    = 0xA5 (Header)
      *   [1]    = '3'
      *   [2-3]  = batteryStatus (e.g. "3N" = 75-100% not charging)
-     *   [4-6]  = speed 3-digit ASCII (e.g. "060"). Set to 0xFF×3 if speed == 0.
+     *   [4-6]  = Speed Exceeding limit, 3-digit ASCII (e.g. "060").
+     *            Set to 0xFF×3 when 0 (warning disabled).
      *   [7]    = signal 1-digit ASCII ("0"–"3"). Set to 0x00 if "0" (no signal).
      *   [8-13] = time in HHmmss ASCII. Set to 0xFF×6 if time == "000000".
      *   [14]   = call notification flag (HomeScreenActivity.e0)
@@ -131,42 +132,42 @@ public class SuzukiPacketBuilder {
      *   [29]   = 0x7F (Footer)
      *
      * @param batteryStatus        Battery status "[0-3][Y/N]"
-     * @param speed                3-digit ASCII speed string, e.g. "060"
+     * @param speedLimit           3-digit ASCII Speed Exceeding limit ("000" disables)
      * @param signal               1-digit signal level "0"–"3"
      * @param time                 Current time in HHmmss format
      * @param usesInvertedChecksum Checksum type
      */
-    public static byte[] buildHeartbeatPacket(String batteryStatus, String speed, String signal,
+    public static byte[] buildHeartbeatPacket(String batteryStatus, String speedLimit, String signal,
             String time, boolean usesInvertedChecksum) {
-        return buildHeartbeatPacket(batteryStatus, speed, signal, time, false, false, usesInvertedChecksum);
+        return buildHeartbeatPacket(batteryStatus, speedLimit, signal, time, false, false, usesInvertedChecksum);
     }
 
-    public static byte[] buildHeartbeatPacket(String batteryStatus, String speed, String signal, String time, boolean clearMessagesFlag, boolean clearMissedCallsFlag, boolean usesInvertedChecksum) {
+    public static byte[] buildHeartbeatPacket(String batteryStatus, String speedLimit, String signal, String time, boolean clearMessagesFlag, boolean clearMissedCallsFlag, boolean usesInvertedChecksum) {
         DebugLogger.d("PacketBuilder", "Building ?3 heartbeat packet");
         DebugLogger.d("PacketBuilder", "  Battery: " + batteryStatus);
-        DebugLogger.d("PacketBuilder", "  Speed:   " + speed);
+        DebugLogger.d("PacketBuilder", "  SpeedLimit: " + speedLimit);
         DebugLogger.d("PacketBuilder", "  Signal:  " + signal);
         DebugLogger.d("PacketBuilder", "  Time:    " + time);
         DebugLogger.d("PacketBuilder", "  ClearMsg: " + clearMessagesFlag + ", ClearMissed: " + clearMissedCallsFlag);
         DebugLogger.d("PacketBuilder", "  Checksum: " + (usesInvertedChecksum ? "INVERTED" : "DIRECT"));
 
         if (batteryStatus == null || batteryStatus.length() < 2) batteryStatus = "1N";
-        if (speed == null || speed.length() != 3) speed = "000";
+        if (speedLimit == null || speedLimit.length() != 3) speedLimit = "000";
         if (signal == null || signal.isEmpty()) signal = "1";
         if (time == null || time.length() != 6) time = "000000";
 
         byte[] packet = new byte[PACKET_SIZE];
 
         try {
-            String payload = "?3" + batteryStatus + speed + signal + time + "0000000000000000";
+            String payload = "?3" + batteryStatus + speedLimit + signal + time + "0000000000000000";
             byte[] payloadBytes = payload.getBytes(StandardCharsets.UTF_8);
             System.arraycopy(payloadBytes, 0, packet, 0, Math.min(payloadBytes.length, PACKET_SIZE));
 
             packet[0] = HEADER;
 
-            int speedVal = 0;
-            try { speedVal = Integer.parseInt(speed); } catch (NumberFormatException ignored) {}
-            if (speedVal == 0) {
+            int speedLimitVal = 0;
+            try { speedLimitVal = Integer.parseInt(speedLimit); } catch (NumberFormatException ignored) {}
+            if (speedLimitVal == 0) {
                 packet[4] = (byte) 0xFF;
                 packet[5] = (byte) 0xFF;
                 packet[6] = (byte) 0xFF;

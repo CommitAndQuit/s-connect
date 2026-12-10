@@ -6,6 +6,7 @@ import com.suzuki.sconnect.ble.protocol.SuzukiPacketBuilder;
 import com.suzuki.sconnect.ble.protocol.SuzukiPacketParser;
 import com.suzuki.sconnect.utils.DebugLogger;
 import com.suzuki.sconnect.data.model.DailyFuelRecord;
+import com.suzuki.sconnect.utils.SpeedAlertPrefs;
 import com.suzuki.sconnect.utils.VehicleStateHolder;
 
 import io.realm.Realm;
@@ -69,7 +70,6 @@ public class BleConnectionService extends Service {
     private int heartbeatCount = 0;
 
     // Real telemetry state for heartbeat packet
-    private int lastSpeedKmh = 0;   // Updated from ?7 cluster packet
     private String lastSignalLevel = "1"; // "0"–"3", updated by PhoneStateListener
 
     // ── P3: Fuel Consumption Tracking ────────────────────────────────────────────────────
@@ -254,10 +254,6 @@ public class BleConnectionService extends Service {
                         String.format(
                                 "onVehicleDataReceived: Speed=%d, ODO=%d, TripA=%.1f, TripB=%.1f, Gear=%c, Fuel=%d",
                                 data.speed, data.odometer, data.tripA, data.tripB, data.gear, data.fuelLevel));
-
-                // Cache speed for use in the next heartbeat packet
-                lastSpeedKmh = data.speed;
-                DebugLogger.d("Service", "Heartbeat speed updated: " + lastSpeedKmh + " km/h");
 
                 // ── P3: Fuel Consumption Accumulation ────────────────────────────────────
                 // Initialise start ODO on first packet after connection
@@ -452,13 +448,15 @@ public class BleConnectionService extends Service {
         // Get battery status (real)
         String batteryStatus = getBatteryStatus();
 
-        // Format speed as 3-digit string, clamped to 0–999
-        int clampedSpeed = Math.max(0, Math.min(999, lastSpeedKmh));
-        String speedStr = String.format(Locale.US, "%03d", clampedSpeed);
+        // Bytes [4..6] of the ?3 packet are the cluster's Speed Exceeding limit,
+        // NOT the live vehicle speed. 0 disables the warning (the builder
+        // encodes it as FF FF FF).
+        int speedLimitKmh = SpeedAlertPrefs.getHeartbeatLimitKmh(this);
+        String speedLimitStr = String.format(Locale.US, "%03d", speedLimitKmh);
 
         DebugLogger.d("Service", String.format(
-                "Sending heartbeat #%d | time=%s battery=%s speed=%s signal=%s",
-                heartbeatCount, time, batteryStatus, speedStr, lastSignalLevel));
+                "Sending heartbeat #%d | time=%s battery=%s speedLimit=%s signal=%s",
+                heartbeatCount, time, batteryStatus, speedLimitStr, lastSignalLevel));
 
         com.suzuki.sconnect.notifications.ClusterAlertState alertState =
                 com.suzuki.sconnect.notifications.ClusterAlertState.getInstance();
@@ -466,7 +464,7 @@ public class BleConnectionService extends Service {
         boolean clearMissedCalls = alertState.consumeMissedCallClearFlag();
 
         byte[] packet = SuzukiPacketBuilder.buildHeartbeatPacket(
-                batteryStatus, speedStr, lastSignalLevel, time,
+                batteryStatus, speedLimitStr, lastSignalLevel, time,
                 clearMessages, clearMissedCalls, usesInvertedChecksum);
         gattCallback.writePacket(bluetoothGatt, packet);
     }

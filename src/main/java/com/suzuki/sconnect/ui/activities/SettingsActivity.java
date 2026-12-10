@@ -4,6 +4,7 @@ import com.suzuki.sconnect.R;
 import com.suzuki.sconnect.ble.BleConnectionService;
 import com.suzuki.sconnect.notifications.ClusterAlertPrefs;
 import com.suzuki.sconnect.notifications.NotificationAccessHelper;
+import com.suzuki.sconnect.utils.SpeedAlertPrefs;
 
 import android.Manifest;
 import android.content.Intent;
@@ -16,6 +17,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 
@@ -46,6 +48,11 @@ public class SettingsActivity extends AppCompatActivity {
     private Switch switchContactsOnly;
     private LinearLayout layoutAlertCategories;
 
+    private Switch switchSpeedAlert;
+    private SeekBar seekBarSpeedLimit;
+    private TextView tvSpeedLimitValue;
+    private LinearLayout layoutSpeedLimit;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -66,6 +73,10 @@ public class SettingsActivity extends AppCompatActivity {
         switchAlertWhatsappMsgs = findViewById(R.id.switchAlertWhatsappMsgs);
         switchContactsOnly = findViewById(R.id.switchContactsOnly);
         layoutAlertCategories = findViewById(R.id.layoutAlertCategories);
+        switchSpeedAlert = findViewById(R.id.switchSpeedAlert);
+        seekBarSpeedLimit = findViewById(R.id.seekBarSpeedLimit);
+        tvSpeedLimitValue = findViewById(R.id.tvSpeedLimitValue);
+        layoutSpeedLimit = findViewById(R.id.layoutSpeedLimit);
 
         btnBack.setOnClickListener(v -> finish());
 
@@ -75,6 +86,7 @@ public class SettingsActivity extends AppCompatActivity {
         btnGrantCallPermissions.setOnClickListener(v -> requestCallAndContactPermissions());
 
         bindAlertSwitches();
+        bindSpeedAlert();
 
         // Load existing username if any
         String savedUser = getSharedPreferences("SConnectPrefs", MODE_PRIVATE).getString("user_name", "USER");
@@ -100,6 +112,9 @@ public class SettingsActivity extends AppCompatActivity {
                     .putString("user_name", newUser)
                     .apply();
         }
+
+        SpeedAlertPrefs.setEnabled(this, switchSpeedAlert.isChecked());
+        SpeedAlertPrefs.setLimitKmh(this, seekBarSpeedLimit.getProgress());
     }
 
     @Override
@@ -164,6 +179,48 @@ public class SettingsActivity extends AppCompatActivity {
                 requestCallAndContactPermissions();
             }
         });
+    }
+
+    private void bindSpeedAlert() {
+        int limitKmh = SpeedAlertPrefs.getLimitKmh(this);
+        boolean enabled = SpeedAlertPrefs.isEnabled(this);
+
+        seekBarSpeedLimit.setMin(SpeedAlertPrefs.MIN_LIMIT_KMH);
+        seekBarSpeedLimit.setMax(SpeedAlertPrefs.MAX_LIMIT_KMH);
+        seekBarSpeedLimit.setProgress(limitKmh);
+        switchSpeedAlert.setChecked(enabled);
+        layoutSpeedLimit.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        updateSpeedLimitLabel(limitKmh);
+
+        switchSpeedAlert.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            SpeedAlertPrefs.setEnabled(this, isChecked);
+            layoutSpeedLimit.setVisibility(isChecked ? View.VISIBLE : View.GONE);
+        });
+
+        seekBarSpeedLimit.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int value = Math.max(SpeedAlertPrefs.MIN_LIMIT_KMH, progress);
+                updateSpeedLimitLabel(value);
+                if (fromUser) {
+                    SpeedAlertPrefs.setLimitKmh(SettingsActivity.this, value);
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                SpeedAlertPrefs.setLimitKmh(SettingsActivity.this,
+                        Math.max(SpeedAlertPrefs.MIN_LIMIT_KMH, seekBar.getProgress()));
+            }
+        });
+    }
+
+    private void updateSpeedLimitLabel(int limitKmh) {
+        tvSpeedLimitValue.setText(String.format(java.util.Locale.US, "Limit: %d km/h", limitKmh));
     }
 
     private boolean hasAllCallPermissions() {

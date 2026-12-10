@@ -201,4 +201,21 @@ public class SuzukiPacketBuilderTest {
         assertEquals((byte) 'Y', clearBoth[14]);
         assertEquals((byte) 'Y', clearBoth[15]);
     }
+
+    @Test
+    public void testBuildHeartbeatPacket_speedLimitField() {
+        // 000 means "Speed Exceeding warning disabled" -> encoded as FF FF FF
+        byte[] disabled = SuzukiPacketBuilder.buildHeartbeatPacket(
+                "3N", "000", "2", "120000", false, false, false);
+        assertEquals((byte) 0xFF, disabled[4]);
+        assertEquals((byte) 0xFF, disabled[5]);
+        assertEquals((byte) 0xFF, disabled[6]);
+
+        // A real limit is sent as 3 ASCII digits in bytes [4..6]
+        byte[] limited = SuzukiPacketBuilder.buildHeartbeatPacket(
+                "3N", "060", "2", "120000", false, false, false);
+        assertEquals((byte) '0', limited[4]);
+        assertEquals((byte) '6', limited[5]);
+        assertEquals((byte) '0', limited[6]);
+    }
 }

@@ -58,7 +58,7 @@ The official Suzuki app contains **~45+ screens/activities** spanning vehicle ma
 | 2.3 | Fuel Level | Parsed from cluster response | Parsed in `SuzukiPacketParser` | ✅ | Working |
 | 2.4 | Gear Position | Parsed from packet byte, displays N/1/2/3/4/5 | Fixed in conv `f7f65c29` — handled binary/ASCII auto-detection | ✅ | Fully functional |
 | 2.5 | Fuel Consumption Calc | `HomeScreenActivity.onClusterDataRecev()` — Complex real-time km/l calculation from bytes 25-27 | Implemented in `SuzukiPacketParser` (13/11-bit split formula) | ✅ | Integrated with `BleConnectionService` |
-| 2.6 | Real-time Speed | Investigated in conv `1c7998f1` — speed not in `?7` packet | Both: No speed data from cluster | ✅ | Same limitation in both |
+| 2.6 | Real-time Speed | Investigated in conv `1c7998f1` — speed not in `?7` packet | Parsed from `?7` bytes 2-4 and shown on the dashboard | ✅ | Used for display only; the cluster owns the live speedometer |
 | 2.7 | Last Synced ODO Storage | Stores last synced ODO in SharedPrefs per vehicle | Implemented in `VehicleStateHolder` using SharedPrefs | ✅ | Persists across app restarts |
 | 2.8 | e-ACCESS / EV Telemetry | Separate energy consumption logic (`Energy Consumption` vs `Fuel Consumption`) | Not implemented | ❌ | Only relevant for e-ACCESS scooter |
 
@@ -74,7 +74,7 @@ The official Suzuki app contains **~45+ screens/activities** spanning vehicle ma
 | 3.4 | Maneuver → Cluster Icon Map | `w0.java` — Comprehensive mapping of 40+ Mappls maneuver IDs to Suzuki icons | `SuzukiPacketBuilder` — Expanded in conv `33e2d442` | ✅ | Verified against decompiled in conv `33e2d442` |
 | 3.5 | Roundabout Exit Angles | Original handles roundabout with angle-based exit logic | `RoundaboutAngleCalculator` added in conv `c60dcc9b` | ✅ | Implemented |
 | 3.6 | Navigation Handshake (`?6`) | Sends 5x identification packets before navigation data starts | Fixed in conv `a0df56d4` | ✅ | Working |
-| 3.7 | Heartbeat Packets | Periodic heartbeat with real speed/signal data | Speed from last `?7` cluster packet; signal from `PhoneStateListener` → cluster values 0–3 | ✅ | Implemented in `BleConnectionService` |
+| 3.7 | Heartbeat Packets | Periodic heartbeat with real speed/signal data | `?3` carries user-set Speed Exceeding limit (0 = disabled), battery and signal from `PhoneStateListener` → cluster values 0–3 | ✅ | Implemented in `BleConnectionService`; limit configured in Settings |
 | 3.8 | Auto-Reroute | Detects deviation from route, triggers automatic reroute | Added rerouting trigger in conv `ed691052` | ✅ | Implemented |
 | 3.9 | Camera Follow GPS | Map camera automatically tracks user position | Camera follow logic added in conv `ed691052` | ✅ | Implemented |
 | 3.10 | Airplane Mode Detection | Detects airplane mode, adjusts navigation behavior | Bug identified in conv `c60dcc9b`, fix planned | 🟡 | Known gap |
