@@ -17,6 +17,27 @@ if (rootProject.file('local.properties').canRead()) {
     properties.load(new FileInputStream(rootProject.file('local.properties')))
 }
 
+// Signing/version values come from Gradle properties (-P...) or environment variables.
+// CI passes them from GitHub secrets so every release build is signed with the same key.
+def buildValue = { String name, String fallback = null ->
+    def value = System.getenv(name)
+    if (value == null || value.trim().isEmpty()) {
+        value = project.findProperty(name)
+    }
+    return (value == null || value.toString().trim().isEmpty()) ? fallback : value.toString().trim()
+}
+
+def releaseStoreFile = buildValue('RELEASE_STORE_FILE')
+def releaseStorePassword = buildValue('RELEASE_STORE_PASSWORD')
+def releaseKeyAlias = buildValue('RELEASE_KEY_ALIAS')
+def releaseKeyPassword = buildValue('RELEASE_KEY_PASSWORD')
+def hasReleaseKeystore = releaseStoreFile != null
+        && file(releaseStoreFile).exists()
+        && releaseStorePassword != null
+        && releaseKeyAlias != null
+        && releaseKeyPassword != null
+def runningInCi = System.getenv('CI') == 'true'
+
 android {
     namespace 'com.suzuki.sconnect'
     compileSdk 34
@@ -25,8 +46,8 @@ android {
         applicationId "com.suzuki.sconnect"
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName "1.0-debug"
+        versionCode buildValue('VERSION_CODE', '1').toInteger()
+        versionName buildValue('VERSION_NAME', '1.0-debug')
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
@@ -42,10 +63,12 @@ android {
 
     signingConfigs {
         release {
-            storeFile file(project.hasProperty('RELEASE_STORE_FILE') ? project.getProperty('RELEASE_STORE_FILE') : "dummy.keystore")
-            storePassword project.hasProperty('RELEASE_STORE_PASSWORD') ? project.getProperty('RELEASE_STORE_PASSWORD') : "dummypass"
-            keyAlias project.hasProperty('RELEASE_KEY_ALIAS') ? project.getProperty('RELEASE_KEY_ALIAS') : "dummy"
-            keyPassword project.hasProperty('RELEASE_KEY_PASSWORD') ? project.getProperty('RELEASE_KEY_PASSWORD') : "dummypass"
+            if (hasReleaseKeystore) {
+                storeFile file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
         }
     }
 
@@ -56,7 +79,8 @@ android {
         }
         release {
             minifyEnabled false
-            signingConfig signingConfigs.release
+            // CI must always sign with the shared keystore; local builds without one fall back to debug signing.
+            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
@@ -102,5 +126,17 @@ dependencies {
 android {
     lint {
         abortOnError false
+    }
+}
+
+// Fail fast in CI instead of publishing an APK signed with a per-run throwaway debug key.
+tasks.matching { it.name == 'assembleRelease' }.configureEach {
+    doFirst {
+        if (runningInCi && !hasReleaseKeystore) {
+            throw new GradleException(
+                    "CI release builds must be signed with the shared keystore. " +
+                    "Set RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS and RELEASE_KEY_PASSWORD " +
+                    "(from GitHub secrets).")
+        }
     }
 }

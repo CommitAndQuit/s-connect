@@ -15,8 +15,6 @@ env:
   MAPPLS_CLIENT_SECRET: ${{ secrets.MAPPLS_CLIENT_SECRET }}
   MAPPLS_MAP_SDK_KEY: ${{ secrets.MAPPLS_MAP_SDK_KEY }}
   MAPPLS_REST_API_KEY: ${{ secrets.MAPPLS_REST_API_KEY }}
-  SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
-
 
 jobs:
   build:
@@ -43,45 +41,175 @@ jobs:
           echo "mappls.map.sdk.key=${MAPPLS_MAP_SDK_KEY}" >> local.properties
           echo "mappls.rest.api.key=${MAPPLS_REST_API_KEY}" >> local.properties
           echo "sdk.dir=${ANDROID_SDK_ROOT}" >> local.properties
-        env:
-          MAPPLS_CLIENT_ID: ${{ secrets.MAPPLS_CLIENT_ID }}
-          MAPPLS_CLIENT_SECRET: ${{ secrets.MAPPLS_CLIENT_SECRET }}
-          MAPPLS_MAP_SDK_KEY: ${{ secrets.MAPPLS_MAP_SDK_KEY }}
-          MAPPLS_REST_API_KEY: ${{ secrets.MAPPLS_REST_API_KEY }}
-        
 
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Decode signing key
+      - name: Resolve version
+        id: version
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          echo "${{ secrets.SIGNING_KEY_BASE64 }}" | base64 -d > signing-key.jks
+          if [ -n "$INPUT_TAG" ]; then
+            NAME="${INPUT_TAG#v}"
+          else
+            NAME="1.0.${{ github.run_number }}"
+          fi
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+      - name: Decode signing keystore
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+        run: |
+          if [ -z "$SIGNING_KEY_BASE64" ]; then
+            echo "::error::SIGNING_KEY_BASE64 secret is not set"
+            exit 1
+          fi
+          echo "$SIGNING_KEY_BASE64" | base64 -d > "$RUNNER_TEMP/signing-key.jks"
+          test -s "$RUNNER_TEMP/signing-key.jks"
+
+      - name: Resolve signing credentials
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/signing-key.jks
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          SIGNING_KEY_ALIAS_PASSWORD: ${{ secrets.SIGNING_KEY_ALIAS_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$SIGNING_KEY_ALIAS" ]; then
+            echo "::error::SIGNING_KEY_ALIAS secret is not set"
+            exit 1
+          fi
+
+          # The keystore password may live in SIGNING_STORE_PASSWORD or (older naming) SIGNING_KEY_PASSWORD.
+          store_password=""
+          store_password_source=""
+          for candidate_name in SIGNING_STORE_PASSWORD SIGNING_KEY_PASSWORD; do
+            candidate="${!candidate_name:-}"
+            [ -z "$candidate" ] && continue
+            if keytool -list -keystore "$KEYSTORE_PATH" -storepass "$candidate" -alias "$SIGNING_KEY_ALIAS" >/dev/null 2>&1; then
+              store_password="$candidate"
+              store_password_source="$candidate_name"
+              break
+            fi
+          done
+          if [ -z "$store_password" ]; then
+            echo "::error::None of the provided secrets opens the keystore (tried SIGNING_STORE_PASSWORD, SIGNING_KEY_PASSWORD)"
+            exit 1
+          fi
+
+          # The private-key password may live in SIGNING_KEY_ALIAS_PASSWORD, SIGNING_KEY_PASSWORD, or equal the store password.
+          probe_key_password() {
+            rm -f "$RUNNER_TEMP/probe.p12"
+            keytool -importkeystore \
+              -srckeystore "$KEYSTORE_PATH" -srcalias "$SIGNING_KEY_ALIAS" \
+              -srcstorepass "$store_password" -srckeypass "$1" \
+              -destkeystore "$RUNNER_TEMP/probe.p12" -deststoretype PKCS12 \
+              -deststorepass probe123 -destkeypass probe123 -noprompt >/dev/null 2>&1
+          }
+
+          key_password=""
+          key_password_source=""
+          for candidate_name in SIGNING_KEY_ALIAS_PASSWORD SIGNING_KEY_PASSWORD; do
+            candidate="${!candidate_name:-}"
+            [ -z "$candidate" ] && continue
+            if probe_key_password "$candidate"; then
+              key_password="$candidate"
+              key_password_source="$candidate_name"
+              break
+            fi
+          done
+          if [ -z "$key_password" ] && probe_key_password "$store_password"; then
+            key_password="$store_password"
+            key_password_source="$store_password_source (same as keystore password)"
+          fi
+          rm -f "$RUNNER_TEMP/probe.p12"
+
+          if [ -z "$key_password" ]; then
+            echo "::error::None of the provided secrets unlocks the private key for alias '$SIGNING_KEY_ALIAS'"
+            exit 1
+          fi
+
+          echo "Keystore password source: $store_password_source"
+          echo "Key password source: $key_password_source"
+          umask 077
+          {
+            echo "RELEASE_STORE_PASSWORD=$store_password"
+            echo "RELEASE_KEY_PASSWORD=$key_password"
+          } > "$RUNNER_TEMP/signing.env"
+
+      - name: Build signed Release APK
+        env:
+          RELEASE_STORE_FILE: ${{ runner.temp }}/signing-key.jks
+          RELEASE_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          set -euo pipefail
+          set -a
+          . "$RUNNER_TEMP/signing.env"
+          set +a
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK signature
+        env:
+          EXPECTED_CERT_SHA256: ${{ secrets.SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          APK=$(ls build/outputs/apk/release/*.apk | head -1)
+          BUILD_TOOLS=$(ls -d "$ANDROID_SDK_ROOT/build-tools"/* | sort -V | tail -1)
+
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | tee "$RUNNER_TEMP/cert.txt"
+          "$BUILD_TOOLS/aapt2" dump badging "$APK" | grep -E "^package:" || true
+
+          ACTUAL=$(grep -m1 "certificate SHA-256 digest" "$RUNNER_TEMP/cert.txt" \
+            | awk '{print $NF}' | tr -d ':' | tr 'A-F' 'a-f')
+          if [ -n "${EXPECTED_CERT_SHA256:-}" ]; then
+            EXPECTED=$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':' | tr 'A-F' 'a-f')
+            if [ "$ACTUAL" != "$EXPECTED" ]; then
+              echo "::error::APK signing certificate mismatch (got $ACTUAL, expected $EXPECTED)"
+              exit 1
+            fi
+            echo "Signing certificate matches the pinned SHA-256."
+          else
+            echo "::warning::SIGNING_CERT_SHA256 secret is not set; cert fingerprint is not pinned."
+          fi
 
       - name: Create Git tag and push
         id: tag
+        env:
+          PAT: ${{ secrets.PAT }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          TAG_NAME="${{ github.event.inputs.tag }}"
-          if [ -z "$TAG_NAME" ]; then
-            SHA=$(git rev-parse --short HEAD)
-            TAG_NAME="v1.0.$SHA"
+          if [ -n "$INPUT_TAG" ]; then
+            TAG_NAME="$INPUT_TAG"
+          else
+            TAG_NAME="v$VERSION_NAME"
           fi
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
-          git tag $TAG_NAME
-          echo "tag=$TAG_NAME" >> $GITHUB_OUTPUT
-          git push https://x-access-token:${{ secrets.PAT }}@github.com/CommitAndQuit/s-connect.git $TAG_NAME
+          if git rev-parse "refs/tags/$TAG_NAME" >/dev/null 2>&1; then
+            echo "::error::Tag $TAG_NAME already exists; pass a new tag via workflow_dispatch."
+            exit 1
+          fi
+          git tag "$TAG_NAME"
+          echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          git push "https://x-access-token:${PAT}@github.com/CommitAndQuit/s-connect.git" "$TAG_NAME"
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
           name: Release ${{ steps.tag.outputs.tag }}
-          files: build/outputs/apk/debug/*.apk
+          files: build/outputs/apk/release/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.PAT }}
 
-      - name: Clean up local.properties
-        run: rm -f local.properties
+      - name: Clean up build secrets
+        if: always()
+        run: |
+          rm -f local.properties
+          rm -f "$RUNNER_TEMP/signing-key.jks" "$RUNNER_TEMP/signing.env" "$RUNNER_TEMP/probe.p12"
