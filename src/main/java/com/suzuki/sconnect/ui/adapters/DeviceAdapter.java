@@ -30,7 +30,7 @@ public class DeviceAdapter extends RecyclerView.Adapter<DeviceAdapter.ViewHolder
     @NonNull
     @Override
     public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        View view = LayoutInflater.from(parent.getContext()).inflate(android.R.layout.simple_list_item_2, parent,
+        View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_discovered_device, parent,
                 false);
         return new ViewHolder(view);
     }
@@ -53,8 +53,8 @@ public class DeviceAdapter extends RecyclerView.Adapter<DeviceAdapter.ViewHolder
 
         ViewHolder(View view) {
             super(view);
-            tvName = view.findViewById(android.R.id.text1);
-            tvAddress = view.findViewById(android.R.id.text2);
+            tvName = view.findViewById(R.id.tvDeviceName);
+            tvAddress = view.findViewById(R.id.tvDeviceAddress);
         }
     }
 }
