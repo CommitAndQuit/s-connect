@@ -73,12 +73,6 @@ public class FullScreenMapActivity extends AppCompatActivity implements OnMapRea
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Enable shared element transitions
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            getWindow().setSharedElementEnterTransition(new android.transition.ChangeBounds());
-            getWindow().setSharedElementExitTransition(new android.transition.ChangeBounds());
-        }
-
         setContentView(R.layout.activity_fullscreen_map);
 
         initializeViews(savedInstanceState);
@@ -103,11 +97,8 @@ public class FullScreenMapActivity extends AppCompatActivity implements OnMapRea
         mapView.getMapAsync(this);
 
         btnBack.setOnClickListener(v -> {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                finishAfterTransition();
-            } else {
-                finish();
-            }
+            finish();
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
         });
 
         btnClearSearch.setOnClickListener(v -> {

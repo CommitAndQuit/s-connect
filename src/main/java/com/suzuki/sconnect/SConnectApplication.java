@@ -58,8 +58,9 @@ public class SConnectApplication extends Application {
                 .build();
         Realm.setDefaultConfiguration(config);
 
-        // Initialize default service reminders (P7 — Service Reminders)
-        com.suzuki.sconnect.data.ServiceReminderManager.initDefaultReminders();
+        // Initialize default service reminders off the main thread (P7 — Service Reminders)
+        java.util.concurrent.Executors.newSingleThreadExecutor()
+                .execute(com.suzuki.sconnect.data.ServiceReminderManager::initDefaultReminders);
 
         // Schedule periodic maintenance checks (once every 24 hours)
         scheduleServiceChecks();

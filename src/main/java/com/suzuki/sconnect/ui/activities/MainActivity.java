@@ -95,6 +95,9 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
 
     // Connection state tracking
     private boolean isConnected = false;
+    private Boolean lastMapConnectedState = null;
+    private float lastParkedLat = 0.0f;
+    private float lastParkedLng = 0.0f;
 
     private BroadcastReceiver serviceReceiver = new BroadcastReceiver() {
         @Override
@@ -178,24 +181,21 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         // Open vehicle details when data card is clicked
         cvDataCard.setOnClickListener(v -> openVehicleDetails());
 
-        cardNavMirror.setOnClickListener(v -> {
-            if (!NotificationAccessHelper.isGranted(this)) {
-                NotificationAccessHelper.openSettings(this);
-            } else {
-                startActivity(new Intent(this, NavigationActivity.class));
-            }
-        });
+        // cardNavMirror clickability is configured in updateNavMirrorCard() based on permission state
 
-        // Setup scroll listener to open full-screen on scroll up
+        // Setup scroll listener
         setupScrollAnimation();
+    }
 
-        // Setup Bottom Sheet
+    private void ensureDeviceSelectionSheet() {
+        if (bottomSheetDialog != null) {
+            return;
+        }
         bottomSheetDialog = new BottomSheetDialog(this);
         View sheetView = getLayoutInflater().inflate(R.layout.device_selection_sheet, null);
         bottomSheetDialog.setContentView(sheetView);
 
         RecyclerView rvDevices = sheetView.findViewById(R.id.rvDevices);
-        ProgressBar pbScanning = sheetView.findViewById(R.id.pbScanning);
         sheetView.findViewById(R.id.btnCancelScan).setOnClickListener(v -> bottomSheetDialog.dismiss());
 
         deviceAdapter = new DeviceAdapter(discoveredDevices, device -> {
@@ -209,16 +209,18 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     }
 
     private void setupScrollAnimation() {
-        final float scrollThreshold = 200f; // Scroll this many pixels to trigger full-screen
-
         nestedScrollView.setOnScrollChangeListener(
                 (NestedScrollView.OnScrollChangeListener) (v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
-                    // When user scrolls up past threshold, open full-screen map
-                    if (scrollY > scrollThreshold && scrollY > oldScrollY) {
-                        // Remove listener to prevent multiple triggers
+                    if (scrollY <= oldScrollY) {
+                        return;
+                    }
+                    View child = v.getChildAt(0);
+                    if (child == null) {
+                        return;
+                    }
+                    int maxScroll = child.getMeasuredHeight() - v.getMeasuredHeight();
+                    if (maxScroll > 0 && scrollY >= maxScroll) {
                         nestedScrollView.setOnScrollChangeListener((NestedScrollView.OnScrollChangeListener) null);
-
-                        // Open full-screen map
                         openFullScreenMap();
                     }
                 });
@@ -256,16 +258,8 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         intent.putExtra("zoom", zoom);
         intent.putExtra("is_parked_location", isParked);
 
-        // Shared element transition for seamless animation
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            ActivityOptions options = ActivityOptions.makeSceneTransitionAnimation(
-                    this,
-                    mapView,
-                    "mapTransition");
-            startActivity(intent, options.toBundle());
-        } else {
-            startActivity(intent);
-        }
+        startActivity(intent);
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
     }
 
     private void openVehicleDetails() {
@@ -287,6 +281,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     }
 
     private void showDeviceSelectionSheet() {
+        ensureDeviceSelectionSheet();
         discoveredDevices.clear();
         deviceAdapter.notifyDataSetChanged();
         bottomSheetDialog.show();
@@ -372,6 +367,14 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
             float parkedLat = prefs.getFloat("last_parked_lat", 0.0f);
             float parkedLng = prefs.getFloat("last_parked_lng", 0.0f);
 
+            if (lastMapConnectedState != null && !lastMapConnectedState
+                    && parkedLat == lastParkedLat && parkedLng == lastParkedLng) {
+                return;
+            }
+            lastMapConnectedState = false;
+            lastParkedLat = parkedLat;
+            lastParkedLng = parkedLng;
+
             if (parkedLat != 0.0f && parkedLng != 0.0f) {
                 LatLng parkedLatLng = new LatLng(parkedLat, parkedLng);
 
@@ -387,6 +390,10 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
                 mapplsMap.animateCamera(CameraUpdateFactory.newLatLngZoom(parkedLatLng, 13.0));
             }
         } else {
+            if (Boolean.TRUE.equals(lastMapConnectedState)) {
+                return;
+            }
+            lastMapConnectedState = true;
             // If connected, remove parked marker
             if (parkedMarker != null) {
                 mapplsMap.removeMarker(parkedMarker);
@@ -592,8 +599,14 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         if (!NotificationAccessHelper.isGranted(this)) {
             tvNavMirrorTitle.setText("Google Maps Mirror: Permission Needed");
             tvNavMirrorSubtitle.setText("Tap to grant Notification Access for turn-by-turn cluster sync");
+            cardNavMirror.setClickable(true);
+            cardNavMirror.setFocusable(true);
+            cardNavMirror.setOnClickListener(v -> NotificationAccessHelper.openSettings(this));
             return;
         }
+        cardNavMirror.setOnClickListener(null);
+        cardNavMirror.setClickable(false);
+        cardNavMirror.setFocusable(false);
         NavigationStateHolder state = NavigationStateHolder.getInstance();
         if (state.isNavigating() && state.getLastInstruction() != null && !state.getLastInstruction().isEmpty()) {
             String distStr = state.getLastDistance() > 0
@@ -603,7 +616,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
             tvNavMirrorSubtitle.setText(distStr + state.getLastInstruction());
         } else {
             tvNavMirrorTitle.setText("Google Maps Mirror Ready");
-            tvNavMirrorSubtitle.setText("Start navigation in Google Maps or tap to view status");
+            tvNavMirrorSubtitle.setText("Start navigation in Google Maps to sync turns");
         }
     }
 }

@@ -76,7 +76,7 @@
             android:name=".ui.activities.FullScreenMapActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:theme="@style/AppTheme.TransparentMap" />
+            android:theme="@style/AppTheme" />
 
         <activity
             android:name=".ui.activities.NavigationActivity"
