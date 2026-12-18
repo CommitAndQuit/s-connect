@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 
@@ -63,14 +64,23 @@ public class NavigationService extends Service {
     public static final String EXTRA_SWEEP_INTERVAL_MS = "sweepIntervalMs";
 
     private static volatile boolean running = false;
+    private static volatile NavigationService activeInstance;
 
     private LocationManager locationManager;
     private NotificationManager notificationManager;
 
     private final Handler clusterHandler = new Handler(Looper.getMainLooper());
     private static final long CLUSTER_INTERVAL_MS = 200;
+    private static final long SYSTEM_STATUS_CACHE_MS = 1000L;
+    private static final long NOTIFICATION_UPDATE_MIN_INTERVAL_MS = 1000L;
     private boolean isNavigationStarted = false;
     private boolean isDebugTestMode = false;
+    private boolean usesInvertedChecksum = false;
+    private long lastSystemCheckMs = 0L;
+    private boolean cachedAirplaneMode = false;
+    private boolean cachedHasGps = true;
+    private long lastNotifUpdateMs = 0L;
+    private String lastNotifInstruction = "";
     private int[] debugSweepIcons = null;
     private int debugSweepIndex = 0;
     private long debugSweepIntervalMs = 2000L;
@@ -121,11 +131,34 @@ public class NavigationService extends Service {
         return running;
     }
 
+    /**
+     * In-process fast path for live Google Maps updates when NavigationService is already running.
+     * Avoids AMS startService IPC wait and dispatches a ?1 packet immediately.
+     */
+    public static boolean onLiveNavigationUpdate(int distance, int remainingDistance, int turnIcon,
+            String instruction, String eta, boolean rerouting) {
+        NavigationService svc = activeInstance;
+        if (svc == null || !running || !svc.isNavigationStarted) {
+            return false;
+        }
+        Runnable apply = () -> svc.applyNavigationUpdate(
+                distance, remainingDistance, turnIcon, instruction, eta, rerouting);
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            apply.run();
+        } else {
+            svc.clusterHandler.post(apply);
+        }
+        return true;
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
         Log.d(TAG, "NavigationService created");
         running = true;
+        activeInstance = this;
+        usesInvertedChecksum = getSharedPreferences("SConnectPrefs", MODE_PRIVATE)
+                .getBoolean("usesInvertedChecksum", false);
         createNotificationChannel();
         notificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
@@ -181,16 +214,42 @@ public class NavigationService extends Service {
         }
 
         if (!isNavigationStarted) {
+            usesInvertedChecksum = getSharedPreferences("SConnectPrefs", MODE_PRIVATE)
+                    .getBoolean("usesInvertedChecksum", false);
             isNavigationStarted = true;
             startForeground(NOTIFICATION_ID, buildNotification(formatNotificationText()));
+            lastNotifUpdateMs = SystemClock.elapsedRealtime();
+            lastNotifInstruction = lastInstruction != null ? lastInstruction : "";
+            BleConnectionService.setHighPriorityMode(true);
             sendIdentificationPacket();
-            clusterHandler.post(clusterRunnable);
+            dispatchImmediateNavigationPacket();
             startTripRecording("Google Maps", "Navigation");
         } else {
-            updateNotification();
+            updateNotificationIfNeeded();
+            dispatchImmediateNavigationPacket();
         }
 
         return START_NOT_STICKY;
+    }
+
+    private void applyNavigationUpdate(int distance, int remainingDistance, int turnIcon,
+            String instruction, String eta, boolean rerouting) {
+        isDebugTestMode = false;
+        clusterHandler.removeCallbacks(debugSweepRunnable);
+        lastDistance = distance;
+        lastRemainingDistance = remainingDistance;
+        lastTurnIcon = turnIcon;
+        lastInstruction = instruction;
+        lastEtaStr = eta;
+        isRerouting = rerouting;
+        updateNotificationIfNeeded();
+        dispatchImmediateNavigationPacket();
+    }
+
+    private void dispatchImmediateNavigationPacket() {
+        clusterHandler.removeCallbacks(clusterRunnable);
+        sendCurrentNavigationPacket();
+        clusterHandler.postDelayed(clusterRunnable, CLUSTER_INTERVAL_MS);
     }
 
     private void handleDebugTestIcon(Intent intent) {
@@ -282,12 +341,11 @@ public class NavigationService extends Service {
         isDebugTestMode = false;
         clusterHandler.removeCallbacks(clusterRunnable);
         clusterHandler.removeCallbacks(debugSweepRunnable);
+        BleConnectionService.setHighPriorityMode(false);
 
         if (BleConnectionService.isClusterReady) {
-            SharedPreferences prefs = getSharedPreferences("SConnectPrefs", MODE_PRIVATE);
-            boolean usesImg = prefs.getBoolean("usesInvertedChecksum", false);
             byte[] exitPacket = SuzukiPacketBuilder.buildNavigationPacket(
-                    0, 0, SuzukiPacketBuilder.TurnIcon.NONE, lastEtaStr, "5", false, usesImg);
+                    0, 0, SuzukiPacketBuilder.TurnIcon.NONE, lastEtaStr, "5", false, usesInvertedChecksum);
             sendBlePacket(exitPacket);
         }
 
@@ -304,54 +362,61 @@ public class NavigationService extends Service {
             if (!isNavigationStarted || !BleConnectionService.isClusterReady) {
                 return;
             }
-
-            SharedPreferences prefs = getSharedPreferences("SConnectPrefs", MODE_PRIVATE);
-            boolean usesImg = prefs.getBoolean("usesInvertedChecksum", false);
-
-            boolean airplaneMode = Settings.System.getInt(
-                    getContentResolver(), Settings.Global.AIRPLANE_MODE_ON, 0) == 1;
-            boolean hasGps = locationManager != null
-                    && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);
-
-            String statusCode;
-            if (airplaneMode) {
-                statusCode = "0";
-            } else if (isRerouting) {
-                statusCode = "2";
-            } else if (!hasGps) {
-                statusCode = "4";
-            } else {
-                statusCode = "1";
-            }
-
-            byte[] packet = SuzukiPacketBuilder.buildNavigationPacket(
-                    Math.max(0, lastDistance),
-                    Math.max(0, lastRemainingDistance),
-                    lastTurnIcon,
-                    lastEtaStr,
-                    statusCode,
-                    true,
-                    usesImg);
-            sendBlePacket(packet);
-
+            sendCurrentNavigationPacket();
             clusterHandler.postDelayed(this, CLUSTER_INTERVAL_MS);
         }
     };
 
+    private void sendCurrentNavigationPacket() {
+        if (!isNavigationStarted || !BleConnectionService.isClusterReady) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (lastSystemCheckMs == 0L || (now - lastSystemCheckMs) >= SYSTEM_STATUS_CACHE_MS) {
+            cachedAirplaneMode = Settings.System.getInt(
+                    getContentResolver(), Settings.Global.AIRPLANE_MODE_ON, 0) == 1;
+            cachedHasGps = locationManager != null
+                    && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);
+            lastSystemCheckMs = now;
+        }
+
+        String statusCode;
+        if (cachedAirplaneMode) {
+            statusCode = "0";
+        } else if (isRerouting) {
+            statusCode = "2";
+        } else if (!cachedHasGps) {
+            statusCode = "4";
+        } else {
+            statusCode = "1";
+        }
+
+        byte[] packet = SuzukiPacketBuilder.buildNavigationPacket(
+                Math.max(0, lastDistance),
+                Math.max(0, lastRemainingDistance),
+                lastTurnIcon,
+                lastEtaStr,
+                statusCode,
+                true,
+                usesInvertedChecksum);
+        sendBlePacket(packet);
+    }
+
     private void sendIdentificationPacket() {
         SharedPreferences prefs = getSharedPreferences("SConnectPrefs", MODE_PRIVATE);
-        boolean usesImg = prefs.getBoolean("usesInvertedChecksum", false);
         String userName = prefs.getString("user_name", "USER");
 
-        byte[] packet = SuzukiPacketBuilder.buildIdentificationPacket(userName, false, usesImg);
+        byte[] packet = SuzukiPacketBuilder.buildIdentificationPacket(userName, false, usesInvertedChecksum);
         sendBlePacket(packet);
     }
 
     private void sendBlePacket(byte[] packet) {
-        Intent intent = new Intent(BleConnectionService.ACTION_SEND_PACKET);
-        intent.setPackage(getPackageName());
-        intent.putExtra(BleConnectionService.EXTRA_PACKET, packet);
-        sendBroadcast(intent);
+        if (!BleConnectionService.sendPacketDirect(packet)) {
+            Intent intent = new Intent(BleConnectionService.ACTION_SEND_PACKET);
+            intent.setPackage(getPackageName());
+            intent.putExtra(BleConnectionService.EXTRA_PACKET, packet);
+            sendBroadcast(intent);
+        }
     }
 
     private void startTripRecording(String originName, String destName) {
@@ -439,6 +504,17 @@ public class NavigationService extends Service {
         return instr;
     }
 
+    private void updateNotificationIfNeeded() {
+        long now = SystemClock.elapsedRealtime();
+        String currentInstr = lastInstruction != null ? lastInstruction : "";
+        if (!currentInstr.equals(lastNotifInstruction)
+                || (now - lastNotifUpdateMs) >= NOTIFICATION_UPDATE_MIN_INTERVAL_MS) {
+            lastNotifInstruction = currentInstr;
+            lastNotifUpdateMs = now;
+            updateNotification();
+        }
+    }
+
     private void updateNotification() {
         if (notificationManager != null) {
             notificationManager.notify(NOTIFICATION_ID, buildNotification(formatNotificationText()));
@@ -448,10 +524,14 @@ public class NavigationService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
         isNavigationStarted = false;
         isDebugTestMode = false;
         clusterHandler.removeCallbacks(clusterRunnable);
         clusterHandler.removeCallbacks(debugSweepRunnable);
+        BleConnectionService.setHighPriorityMode(false);
         finalizeTripRecording();
         try {
             unregisterReceiver(vehicleDataReceiver);

@@ -59,9 +59,11 @@ public class BleConnectionService extends Service {
     public static final String EXTRA_REPEAT_INTERVAL_MS = "repeat_interval_ms";
 
     public static volatile boolean isClusterReady = false;
+    private static volatile BleConnectionService activeInstance;
+    private static volatile boolean highPriorityRequested = false;
 
-    private BluetoothGatt bluetoothGatt;
-    private SuzukiGattCallback gattCallback;
+    private volatile BluetoothGatt bluetoothGatt;
+    private volatile SuzukiGattCallback gattCallback;
     private Handler heartbeatHandler = new Handler(Looper.getMainLooper());
     private Runnable heartbeatRunnable;
     private String userName;
@@ -135,9 +137,44 @@ public class BleConnectionService extends Service {
         pendingRepeatRunnables.clear();
     }
 
+    /**
+     * In-process fast path for sending a single cluster packet without an AMS broadcast hop.
+     */
+    public static boolean sendPacketDirect(byte[] packet) {
+        BleConnectionService svc = activeInstance;
+        if (packet == null || svc == null || !isClusterReady) {
+            return false;
+        }
+        BluetoothGatt gatt = svc.bluetoothGatt;
+        SuzukiGattCallback cb = svc.gattCallback;
+        if (gatt == null || cb == null) {
+            return false;
+        }
+        cb.writePacket(gatt, packet);
+        return true;
+    }
+
+    /**
+     * Requests high BLE connection priority (11.25-15ms interval) during active navigation
+     * and restores balanced priority when idle.
+     */
+    public static void setHighPriorityMode(boolean enabled) {
+        highPriorityRequested = enabled;
+        BleConnectionService svc = activeInstance;
+        if (svc == null || !isClusterReady) {
+            return;
+        }
+        BluetoothGatt gatt = svc.bluetoothGatt;
+        SuzukiGattCallback cb = svc.gattCallback;
+        if (gatt != null && cb != null) {
+            cb.requestConnectionPriority(gatt, enabled);
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
+        activeInstance = this;
         createNotificationChannel();
         DebugLogger.i("Service", "=== BLE Service Created ===");
 
@@ -243,6 +280,9 @@ public class BleConnectionService extends Service {
             @Override
             public void onReady() {
                 isClusterReady = true;
+                if (highPriorityRequested && gattCallback != null && bluetoothGatt != null) {
+                    gattCallback.requestConnectionPriority(bluetoothGatt, true);
+                }
                 updateNotification("Ready", "Sending identification...");
                 sendIdentificationPackets();
                 broadcastStateChange("READY");
@@ -642,6 +682,9 @@ public class BleConnectionService extends Service {
     @Override
     public void onDestroy() {
         isClusterReady = false;
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
         super.onDestroy();
         DebugLogger.i("Service", "=== BLE Service Destroyed ===");
 

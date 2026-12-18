@@ -9,10 +9,9 @@ import android.bluetooth.BluetoothGattCallback;
 import android.bluetooth.BluetoothGattCharacteristic;
 import android.bluetooth.BluetoothGattDescriptor;
 import android.bluetooth.BluetoothGattService;
+import android.os.SystemClock;
 
-import java.util.LinkedList;
 import java.util.List;
-import java.util.Queue;
 import java.util.UUID;
 
 /**
@@ -22,8 +21,8 @@ public class SuzukiGattCallback extends BluetoothGattCallback {
     private static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private static final int MTU_SIZE = 250;
 
-    private final Queue<byte[]> writeQueue = new LinkedList<>();
-    private boolean isWritePending = false;
+    private final BleWriteQueue writeQueue = new BleWriteQueue();
+    private long lastWriteStartMs = 0L;
 
     private BluetoothGattCharacteristic writeCharacteristic;
     private BluetoothGattCharacteristic notifyCharacteristic;
@@ -79,10 +78,7 @@ public class SuzukiGattCallback extends BluetoothGattCallback {
         } else if (newState == BluetoothGatt.STATE_DISCONNECTED) {
             setState("DISCONNECTED");
             DebugLogger.w("GATT", "Disconnected from GATT server");
-            synchronized (writeQueue) {
-                writeQueue.clear();
-                isWritePending = false;
-            }
+            writeQueue.clear();
             listener.onDisconnected();
         }
     }
@@ -137,7 +133,9 @@ public class SuzukiGattCallback extends BluetoothGattCallback {
                     if ((properties & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0 ||
                             (properties & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
                         writeCharacteristic = characteristic;
-                        DebugLogger.i("GATT", "  → Found WRITE characteristic: " + uuid);
+                        DebugLogger.i("GATT", String.format(
+                                "  → Found WRITE characteristic: %s (props=0x%02X, writeType=%d)",
+                                uuid, properties, characteristic.getWriteType()));
                     }
 
                     // Check for NOTIFY property (0x10)
@@ -279,69 +277,64 @@ public class SuzukiGattCallback extends BluetoothGattCallback {
         DebugLogger.d("GATT", "  Characteristic: " + characteristic.getUuid());
         DebugLogger.d("GATT", "  Status: " + status + " (" + getGattStatusName(status) + ")");
 
+        long elapsedMs = lastWriteStartMs > 0L ? (SystemClock.elapsedRealtime() - lastWriteStartMs) : -1L;
         if (status == BluetoothGatt.GATT_SUCCESS) {
-            DebugLogger.i("GATT", "✓ Write successful");
+            DebugLogger.i("GATT", "✓ Write successful (" + elapsedMs + "ms, queued=" + writeQueue.size() + ")");
         } else {
-            DebugLogger.e("GATT", "✗ Write failed with status: " + status);
+            DebugLogger.e("GATT", "✗ Write failed with status: " + status + " (" + elapsedMs + "ms)");
         }
 
-        byte[] nextPacket = null;
-        synchronized (writeQueue) {
-            if (!writeQueue.isEmpty()) {
-                nextPacket = writeQueue.poll();
-            } else {
-                isWritePending = false;
-            }
-        }
+        byte[] nextPacket = writeQueue.pollNext();
         if (nextPacket != null) {
             executeWrite(gatt, nextPacket);
         }
     }
 
+    public void requestConnectionPriority(BluetoothGatt gatt, boolean highPriority) {
+        if (gatt == null) {
+            return;
+        }
+        try {
+            int priority = highPriority
+                    ? BluetoothGatt.CONNECTION_PRIORITY_HIGH
+                    : BluetoothGatt.CONNECTION_PRIORITY_BALANCED;
+            boolean ok = gatt.requestConnectionPriority(priority);
+            DebugLogger.i("GATT", "requestConnectionPriority("
+                    + (highPriority ? "HIGH" : "BALANCED") + ") -> " + ok);
+        } catch (SecurityException e) {
+            DebugLogger.e("GATT", "Permission denied for requestConnectionPriority", e);
+        }
+    }
+
     public void writePacket(BluetoothGatt gatt, byte[] packet) {
         if (packet == null) return;
-        synchronized (writeQueue) {
-            if (isWritePending) {
-                writeQueue.add(packet);
-                return;
-            }
-            isWritePending = true;
+        if (writeQueue.enqueue(packet)) {
+            executeWrite(gatt, packet);
         }
-        executeWrite(gatt, packet);
     }
 
     private void executeWrite(BluetoothGatt gatt, byte[] packet) {
         if (writeCharacteristic != null && gatt != null) {
             DebugLogger.logPacket("GATT", "→ Sending to vehicle", packet);
             writeCharacteristic.setValue(packet);
+            lastWriteStartMs = SystemClock.elapsedRealtime();
             try {
                 boolean result = gatt.writeCharacteristic(writeCharacteristic);
                 DebugLogger.d("GATT", "  writeCharacteristic() returned: " + result);
                 if (!result) {
                     DebugLogger.w("GATT", "writeCharacteristic() failed synchronously");
-                    byte[] nextPacket = null;
-                    synchronized (writeQueue) {
-                        if (!writeQueue.isEmpty()) {
-                            nextPacket = writeQueue.poll();
-                        } else {
-                            isWritePending = false;
-                        }
-                    }
+                    byte[] nextPacket = writeQueue.pollNext();
                     if (nextPacket != null) {
                         executeWrite(gatt, nextPacket);
                     }
                 }
             } catch (SecurityException e) {
                 DebugLogger.e("GATT", "Permission denied for write", e);
-                synchronized (writeQueue) {
-                    isWritePending = false;
-                }
+                writeQueue.markIdle();
             }
         } else {
             DebugLogger.e("GATT", "Cannot write: writeCharacteristic or gatt is null!");
-            synchronized (writeQueue) {
-                isWritePending = false;
-            }
+            writeQueue.markIdle();
         }
     }
 

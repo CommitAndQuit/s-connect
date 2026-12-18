@@ -18,6 +18,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Parcelable;
+import android.os.SystemClock;
 import android.provider.ContactsContract;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
@@ -39,6 +40,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -65,6 +67,14 @@ public class AppNotificationService extends NotificationListenerService {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private long lastWhatsAppMissedEmitMs = 0L;
 
+    private boolean hasLastDispatchedNav = false;
+    private int lastNavDistance = -1;
+    private int lastNavRemaining = -1;
+    private int lastNavIcon = -1;
+    private String lastNavEta = "";
+    private boolean lastNavRerouting = false;
+    private String lastNavInstruction = "";
+
     private boolean isBleReceiverRegistered = false;
 
     private final BroadcastReceiver bleStateReceiver = new BroadcastReceiver() {
@@ -75,6 +85,7 @@ public class AppNotificationService extends NotificationListenerService {
             }
             String state = intent.getStringExtra("state");
             if ("READY".equals(state)) {
+                hasLastDispatchedNav = false;
                 syncActiveGoogleMapsNavigation();
             } else if ("DISCONNECTED".equals(state)) {
                 // Drop per-notification bookkeeping so stale keys cannot clear a
@@ -82,6 +93,7 @@ public class AppNotificationService extends NotificationListenerService {
                 activeWhatsAppMissedKeys.clear();
                 activeDialerMissedKeys.clear();
                 recentPostedKeys.clear();
+                hasLastDispatchedNav = false;
                 stopNavigationServiceIfRunning();
             }
         }
@@ -257,6 +269,7 @@ public class AppNotificationService extends NotificationListenerService {
         }
 
         DebugLogger.i(TAG, "Google Maps navigation notification removed");
+        hasLastDispatchedNav = false;
         NavigationStateHolder.getInstance().clear();
 
         if (NavigationService.isRunning()) {
@@ -549,13 +562,30 @@ public class AppNotificationService extends NotificationListenerService {
     }
 
     private void handleGoogleMapsPosted(StatusBarNotification sbn) {
+        long tStartMs = SystemClock.elapsedRealtime();
         GoogleMapsNotificationParser.NavTurnData turn = GoogleMapsNotificationParser.parse(this, sbn);
         if (turn == null) {
             return;
         }
 
-        DebugLogger.d(TAG, String.format("GMaps Nav: dist=%dm rem=%dm icon=%d eta=%s instr='%s'",
-                turn.distanceMeters, turn.remainingRouteMeters, turn.turnIconId, turn.etaFormatted, turn.instruction));
+        boolean stateUnchanged = hasLastDispatchedNav
+                && turn.distanceMeters == lastNavDistance
+                && turn.remainingRouteMeters == lastNavRemaining
+                && turn.turnIconId == lastNavIcon
+                && turn.isRerouting == lastNavRerouting
+                && Objects.equals(turn.etaFormatted, lastNavEta)
+                && Objects.equals(turn.instruction, lastNavInstruction);
+        if (stateUnchanged && (!BleConnectionService.isClusterReady || NavigationService.isRunning())) {
+            return;
+        }
+
+        hasLastDispatchedNav = true;
+        lastNavDistance = turn.distanceMeters;
+        lastNavRemaining = turn.remainingRouteMeters;
+        lastNavIcon = turn.turnIconId;
+        lastNavRerouting = turn.isRerouting;
+        lastNavEta = turn.etaFormatted;
+        lastNavInstruction = turn.instruction;
 
         NavigationStateHolder.getInstance().setNavigationUpdate(
                 turn.distanceMeters,
@@ -575,22 +605,38 @@ public class AppNotificationService extends NotificationListenerService {
         uiIntent.putExtra(NavigationService.EXTRA_REROUTING, turn.isRerouting);
         sendBroadcast(uiIntent);
 
+        boolean dispatchedDirect = false;
         if (BleConnectionService.isClusterReady) {
-            Intent serviceIntent = new Intent(this, NavigationService.class);
-            serviceIntent.setAction(NavigationService.ACTION_GMAPS_NAV_UPDATE);
-            serviceIntent.putExtra(NavigationService.EXTRA_DISTANCE, turn.distanceMeters);
-            serviceIntent.putExtra(NavigationService.EXTRA_REMAINING_DISTANCE, turn.remainingRouteMeters);
-            serviceIntent.putExtra(NavigationService.EXTRA_TURN_ICON, turn.turnIconId);
-            serviceIntent.putExtra(NavigationService.EXTRA_INSTRUCTION, turn.instruction);
-            serviceIntent.putExtra(NavigationService.EXTRA_ETA, turn.etaFormatted);
-            serviceIntent.putExtra(NavigationService.EXTRA_REROUTING, turn.isRerouting);
+            dispatchedDirect = NavigationService.onLiveNavigationUpdate(
+                    turn.distanceMeters,
+                    turn.remainingRouteMeters,
+                    turn.turnIconId,
+                    turn.instruction,
+                    turn.etaFormatted,
+                    turn.isRerouting);
+            if (!dispatchedDirect) {
+                Intent serviceIntent = new Intent(this, NavigationService.class);
+                serviceIntent.setAction(NavigationService.ACTION_GMAPS_NAV_UPDATE);
+                serviceIntent.putExtra(NavigationService.EXTRA_DISTANCE, turn.distanceMeters);
+                serviceIntent.putExtra(NavigationService.EXTRA_REMAINING_DISTANCE, turn.remainingRouteMeters);
+                serviceIntent.putExtra(NavigationService.EXTRA_TURN_ICON, turn.turnIconId);
+                serviceIntent.putExtra(NavigationService.EXTRA_INSTRUCTION, turn.instruction);
+                serviceIntent.putExtra(NavigationService.EXTRA_ETA, turn.etaFormatted);
+                serviceIntent.putExtra(NavigationService.EXTRA_REROUTING, turn.isRerouting);
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !NavigationService.isRunning()) {
-                startForegroundService(serviceIntent);
-            } else {
-                startService(serviceIntent);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !NavigationService.isRunning()) {
+                    startForegroundService(serviceIntent);
+                } else {
+                    startService(serviceIntent);
+                }
             }
         }
+
+        DebugLogger.d(TAG, String.format(
+                "GMaps Nav: dist=%dm rem=%dm icon=%d eta=%s instr='%s' (direct=%s, dispatchMs=%d)",
+                turn.distanceMeters, turn.remainingRouteMeters, turn.turnIconId,
+                turn.etaFormatted, turn.instruction, dispatchedDirect,
+                SystemClock.elapsedRealtime() - tStartMs));
     }
 
     private void syncActiveGoogleMapsNavigation() {
