@@ -486,7 +486,7 @@ public class NavigationService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("SConnect Navigation Mirror")
+                .setContentTitle("RideSync Navigation Mirror")
                 .setContentText(text)
                 .setSmallIcon(R.drawable.ic_location_pin)
                 .setContentIntent(pendingIntent)

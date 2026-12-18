@@ -64,7 +64,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="Allow S-Connect to read Google Maps navigation notifications. For sideloaded APKs on Android 13+, first enable 'Allow restricted settings' in App Info."
+                android:text="Allow RideSync to read Google Maps navigation notifications. For sideloaded APKs on Android 13+, first enable 'Allow restricted settings' in App Info."
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
 

@@ -338,7 +338,7 @@ public class FullScreenMapActivity extends AppCompatActivity implements OnMapRea
         if (!NotificationAccessHelper.isGranted(this)) {
             new AlertDialog.Builder(this)
                     .setTitle("Notification Access Needed")
-                    .setMessage("Enable Notification Access so S-Connect can mirror Google Maps turn-by-turn directions to your bike cluster.")
+                    .setMessage("Enable Notification Access so RideSync can mirror Google Maps turn-by-turn directions to your bike cluster.")
                     .setPositiveButton("Open Settings", (d, w) -> NotificationAccessHelper.openSettings(this))
                     .setNegativeButton("Open Maps Anyway", (d, w) -> launchGoogleMapsNavigation(destination))
                     .show();

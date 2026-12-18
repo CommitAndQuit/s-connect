@@ -649,9 +649,9 @@ public class BleConnectionService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID,
-                    "SConnect Service",
+                    "RideSync Service",
                     NotificationManager.IMPORTANCE_LOW);
-            channel.setDescription("SConnect Bluetooth Connectivity Service");
+            channel.setDescription("RideSync Bluetooth Connectivity Service");
             NotificationManager manager = getSystemService(NotificationManager.class);
             manager.createNotificationChannel(channel);
             DebugLogger.d("Service", "Notification channel created");
@@ -664,7 +664,7 @@ public class BleConnectionService extends Service {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("S-Connect: " + title)
+                .setContentTitle("RideSync: " + title)
                 .setContentText(content)
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
                 .setContentIntent(pendingIntent)

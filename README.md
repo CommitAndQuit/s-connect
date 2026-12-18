@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="128" alt="SConnect Logo">
+  <img src="src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="128" alt="RideSync Logo">
 </p>
 
-# <p align="center">SConnect</p>
+# <p align="center">RideSync</p>
 
 <p align="center">
   <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
@@ -10,10 +10,10 @@
 </p>
 
 <p align="center">
-  <b>SConnect</b> is the ultimate open-source companion for your Suzuki motorcycle. It bridges the gap between your smartphone and your bike's instrument cluster, bringing modern navigation and live vehicle telemetry to your dashboard.
+  <b>RideSync</b> is the ultimate open-source companion for your Suzuki motorcycle. It bridges the gap between your smartphone and your bike's instrument cluster, bringing modern navigation and live vehicle telemetry to your dashboard.
 </p>
 
-Forget the limitations of proprietary apps—SConnect is built by riders, for riders.
+Forget the limitations of proprietary apps—RideSync is built by riders, for riders.
 
 ---
 
@@ -61,7 +61,7 @@ We are building more than just a bridge—we're building a brain for your bike. 
 
 ## 🚀 Getting Started
 
-Build your own version of SConnect in minutes:
+Build your own version of RideSync in minutes:
 
 1. **Clone**: `git clone https://github.com/CommitAndQuit/s-connect.git`
 2. **Open**: Import the project root into Android Studio.
@@ -114,7 +114,7 @@ Whether you're a developer or a rider with a Suzuki bike, we need you!
 
 Distributed under the MIT License. 
 
-**Disclaimer**: SConnect is an independent project and is not affiliated with Suzuki Motor Corporation. Riding while distracted is dangerous—always keep your eyes on the road. Use this app at your own risk.
+**Disclaimer**: RideSync is an independent project and is not affiliated with Suzuki Motor Corporation. Riding while distracted is dangerous—always keep your eyes on the road. Use this app at your own risk.
 
 ---
 
