@@ -122,4 +122,42 @@ public class BleWriteQueueTest {
         assertFalse(q.isWritePending());
         assertTrue(q.enqueue(navPacket(50)));
     }
+
+    @Test
+    public void advanceOnTimeout_recoversStuckWriteAndIgnoresStaleGeneration() {
+        BleWriteQueue q = new BleWriteQueue();
+        byte[] p1 = navPacket(500);
+        byte[] p2 = navPacket(300);
+
+        assertTrue(q.enqueue(p1));
+        long gen1 = q.currentGeneration();
+        assertFalse(q.enqueue(p2));
+
+        // Wrong generation is ignored and does not disturb the pending write.
+        BleWriteQueue.WriteAdvance stale = q.advanceOnTimeout(gen1 - 1);
+        assertFalse(stale.matched);
+        assertNull(stale.nextPacket);
+        assertTrue(q.isWritePending());
+        assertEquals(1, q.size());
+
+        // Matching generation advances to p2 and bumps the generation token.
+        BleWriteQueue.WriteAdvance advance1 = q.advanceOnTimeout(gen1);
+        assertTrue(advance1.matched);
+        assertSame(p2, advance1.nextPacket);
+        assertTrue(q.isWritePending());
+        assertEquals(0, q.size());
+
+        // A late timeout for gen1 must not cancel p2.
+        BleWriteQueue.WriteAdvance late = q.advanceOnTimeout(gen1);
+        assertFalse(late.matched);
+        assertTrue(q.isWritePending());
+
+        // Matching timeout with empty queue clears writePending so future writes proceed immediately.
+        long gen2 = q.currentGeneration();
+        BleWriteQueue.WriteAdvance advance2 = q.advanceOnTimeout(gen2);
+        assertTrue(advance2.matched);
+        assertNull(advance2.nextPacket);
+        assertFalse(q.isWritePending());
+        assertTrue(q.enqueue(navPacket(100)));
+    }
 }

@@ -331,7 +331,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     private void updateConnectionUI(String state) {
         runOnUiThread(() -> {
             tvDeviceName.setText(state);
-            if (state.equals("CONNECTED") || state.equals("READY")) {
+            if (state.equals("READY")) {
                 isConnected = true;
                 ivBluetoothStatus.setAlpha(1.0f);
                 ivBluetoothStatus.setColorFilter(Color.parseColor("#10B981"));
@@ -340,7 +340,17 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
                 // Update device name to show connected device
                 if (selectedDevice != null && selectedDevice.getName() != null) {
                     tvDeviceName.setText(selectedDevice.getName());
+                } else {
+                    String cachedName = getSharedPreferences("SConnectPrefs", MODE_PRIVATE)
+                            .getString("ble_device_name", "Ready");
+                    tvDeviceName.setText(cachedName);
                 }
+            } else if (state.equals("CONNECTED")) {
+                isConnected = true;
+                ivBluetoothStatus.setAlpha(0.75f);
+                ivBluetoothStatus.setColorFilter(Color.parseColor("#F59E0B"));
+                btnPower.setColorFilter(Color.parseColor("#F59E0B"));
+                tvDeviceName.setText("Initializing...");
             } else if (state.equals("DISCONNECTED")) {
                 isConnected = false;
                 ivBluetoothStatus.setAlpha(0.3f);

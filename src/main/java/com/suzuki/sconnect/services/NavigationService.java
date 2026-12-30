@@ -214,6 +214,8 @@ public class NavigationService extends Service {
         }
 
         if (!isNavigationStarted) {
+            running = true;
+            activeInstance = this;
             usesInvertedChecksum = getSharedPreferences("SConnectPrefs", MODE_PRIVATE)
                     .getBoolean("usesInvertedChecksum", false);
             isNavigationStarted = true;
@@ -225,6 +227,8 @@ public class NavigationService extends Service {
             dispatchImmediateNavigationPacket();
             startTripRecording("Google Maps", "Navigation");
         } else {
+            usesInvertedChecksum = getSharedPreferences("SConnectPrefs", MODE_PRIVATE)
+                    .getBoolean("usesInvertedChecksum", false);
             updateNotificationIfNeeded();
             dispatchImmediateNavigationPacket();
         }
@@ -236,6 +240,8 @@ public class NavigationService extends Service {
             String instruction, String eta, boolean rerouting) {
         isDebugTestMode = false;
         clusterHandler.removeCallbacks(debugSweepRunnable);
+        usesInvertedChecksum = getSharedPreferences("SConnectPrefs", MODE_PRIVATE)
+                .getBoolean("usesInvertedChecksum", false);
         lastDistance = distance;
         lastRemainingDistance = remainingDistance;
         lastTurnIcon = turnIcon;
@@ -337,6 +343,7 @@ public class NavigationService extends Service {
     };
 
     private void stopAndExitCluster() {
+        running = false;
         isNavigationStarted = false;
         isDebugTestMode = false;
         clusterHandler.removeCallbacks(clusterRunnable);
@@ -359,7 +366,12 @@ public class NavigationService extends Service {
     private final Runnable clusterRunnable = new Runnable() {
         @Override
         public void run() {
-            if (!isNavigationStarted || !BleConnectionService.isClusterReady) {
+            if (!isNavigationStarted) {
+                return;
+            }
+            if (!BleConnectionService.isClusterReady) {
+                // Keep polling slowly so streaming resumes if readiness recovers transiently.
+                clusterHandler.postDelayed(this, 1000L);
                 return;
             }
             sendCurrentNavigationPacket();
@@ -373,7 +385,7 @@ public class NavigationService extends Service {
         }
         long now = SystemClock.elapsedRealtime();
         if (lastSystemCheckMs == 0L || (now - lastSystemCheckMs) >= SYSTEM_STATUS_CACHE_MS) {
-            cachedAirplaneMode = Settings.System.getInt(
+            cachedAirplaneMode = Settings.Global.getInt(
                     getContentResolver(), Settings.Global.AIRPLANE_MODE_ON, 0) == 1;
             cachedHasGps = locationManager != null
                     && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);

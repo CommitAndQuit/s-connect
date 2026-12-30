@@ -11,6 +11,20 @@ public final class BleWriteQueue {
 
     private final LinkedList<byte[]> queue = new LinkedList<>();
     private boolean writePending = false;
+    private long writeGeneration = 0L;
+
+    /**
+     * Result of a timeout-driven queue advance attempt.
+     */
+    public static final class WriteAdvance {
+        public final boolean matched;
+        public final byte[] nextPacket;
+
+        WriteAdvance(boolean matched, byte[] nextPacket) {
+            this.matched = matched;
+            this.nextPacket = nextPacket;
+        }
+    }
 
     /**
      * Enqueues a packet for GATT transmission.
@@ -24,6 +38,7 @@ public final class BleWriteQueue {
         }
         if (!writePending) {
             writePending = true;
+            writeGeneration++;
             return true;
         }
         if (isPacketType(packet, '1')) {
@@ -43,6 +58,7 @@ public final class BleWriteQueue {
      * @return the next packet to write, or {@code null} if the queue is now empty.
      */
     public synchronized byte[] pollNext() {
+        writeGeneration++;
         if (queue.isEmpty()) {
             writePending = false;
             return null;
@@ -51,10 +67,29 @@ public final class BleWriteQueue {
     }
 
     /**
+     * Advances the queue only if the write matching {@code expectedGeneration} is still pending.
+     * Prevents a late timeout runnable from clobbering a newer in-flight write.
+     */
+    public synchronized WriteAdvance advanceOnTimeout(long expectedGeneration) {
+        if (!writePending || writeGeneration != expectedGeneration) {
+            return new WriteAdvance(false, null);
+        }
+        return new WriteAdvance(true, pollNext());
+    }
+
+    /**
+     * Returns the generation token for the currently active write.
+     */
+    public synchronized long currentGeneration() {
+        return writeGeneration;
+    }
+
+    /**
      * Clears pending state after a fatal permission/null error on the active write.
      */
     public synchronized void markIdle() {
         writePending = false;
+        writeGeneration++;
     }
 
     /**
@@ -63,6 +98,7 @@ public final class BleWriteQueue {
     public synchronized void clear() {
         queue.clear();
         writePending = false;
+        writeGeneration++;
     }
 
     public synchronized int size() {

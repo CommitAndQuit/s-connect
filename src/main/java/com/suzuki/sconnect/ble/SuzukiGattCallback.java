@@ -9,6 +9,8 @@ import android.bluetooth.BluetoothGattCallback;
 import android.bluetooth.BluetoothGattCharacteristic;
 import android.bluetooth.BluetoothGattDescriptor;
 import android.bluetooth.BluetoothGattService;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 
 import java.util.List;
@@ -20,8 +22,16 @@ import java.util.UUID;
 public class SuzukiGattCallback extends BluetoothGattCallback {
     private static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private static final int MTU_SIZE = 250;
+    private static final long WRITE_TIMEOUT_MS = 2500L;
+    private static final int MAX_CCCD_RETRIES = 3;
+    private static final long CCCD_RETRY_DELAY_MS = 300L;
 
     private final BleWriteQueue writeQueue = new BleWriteQueue();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private volatile Runnable writeTimeoutRunnable;
+    private volatile Runnable cccdRetryRunnable;
+    private volatile BluetoothGatt activeGatt;
+    private int cccdRetryCount = 0;
     private long lastWriteStartMs = 0L;
 
     private BluetoothGattCharacteristic writeCharacteristic;
@@ -62,6 +72,9 @@ public class SuzukiGattCallback extends BluetoothGattCallback {
 
         if (newState == BluetoothGatt.STATE_CONNECTED) {
             setState("CONNECTED");
+            activeGatt = gatt;
+            cccdRetryCount = 0;
+            cancelPendingTimers();
             DebugLogger.i("GATT", "✓ Connected to GATT server");
             listener.onConnected();
 
@@ -78,7 +91,12 @@ public class SuzukiGattCallback extends BluetoothGattCallback {
         } else if (newState == BluetoothGatt.STATE_DISCONNECTED) {
             setState("DISCONNECTED");
             DebugLogger.w("GATT", "Disconnected from GATT server");
+            cancelPendingTimers();
             writeQueue.clear();
+            writeCharacteristic = null;
+            notifyCharacteristic = null;
+            activeGatt = null;
+            cccdRetryCount = 0;
             listener.onDisconnected();
         }
     }
@@ -108,6 +126,9 @@ public class SuzukiGattCallback extends BluetoothGattCallback {
             }
 
             try {
+                writeCharacteristic = null;
+                notifyCharacteristic = null;
+
                 // Access Service[3] for Suzuki BLE communication
                 if (services.size() <= 3) {
                     String error = "Not enough services! Expected at least 4, found " + services.size();
@@ -162,10 +183,14 @@ public class SuzukiGattCallback extends BluetoothGattCallback {
 
                 DebugLogger.i("GATT", "✓ Found both WRITE and NOTIFY characteristics");
 
-                // Request MTU = 250
+                // Request MTU = 250; fall back immediately if requestMtu returns false
                 DebugLogger.logGattOp("requestMtu", "Requesting MTU = " + MTU_SIZE);
                 boolean result = gatt.requestMtu(MTU_SIZE);
                 DebugLogger.d("GATT", "  requestMtu() returned: " + result);
+                if (!result) {
+                    DebugLogger.w("GATT", "requestMtu() returned false; proceeding to enableNotifications()");
+                    enableNotifications(gatt);
+                }
 
             } catch (Exception e) {
                 String error = "Error during service discovery: " + e.getMessage();
@@ -188,20 +213,19 @@ public class SuzukiGattCallback extends BluetoothGattCallback {
         if (status == BluetoothGatt.GATT_SUCCESS) {
             setState("MTU_CHANGED");
             DebugLogger.i("GATT", "✓ MTU changed to: " + mtu);
-
-            // Enable notifications
-            enableNotifications(gatt);
         } else {
-            String error = "MTU change failed with status: " + status;
-            DebugLogger.e("GATT", error);
-            listener.onError(error);
+            DebugLogger.w("GATT", "MTU change failed with status " + status
+                    + "; continuing with default MTU to enable notifications");
         }
+        enableNotifications(gatt);
     }
 
     private void enableNotifications(BluetoothGatt gatt) {
+        cancelCccdRetry();
+
         // Check if characteristic was properly initialized
-        if (notifyCharacteristic == null) {
-            String error = "Cannot enable notifications: notifyCharacteristic is null!";
+        if (notifyCharacteristic == null || gatt == null) {
+            String error = "Cannot enable notifications: notifyCharacteristic or gatt is null!";
             DebugLogger.e("GATT", error);
             listener.onError(error);
             return;
@@ -221,6 +245,9 @@ public class SuzukiGattCallback extends BluetoothGattCallback {
                 descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
                 boolean writeResult = gatt.writeDescriptor(descriptor);
                 DebugLogger.d("GATT", "  writeDescriptor() returned: " + writeResult);
+                if (!writeResult) {
+                    scheduleCccdRetry(gatt, "writeDescriptor returned false");
+                }
             } else {
                 String error = "CCCD descriptor not found!";
                 DebugLogger.e("GATT", error);
@@ -232,6 +259,28 @@ public class SuzukiGattCallback extends BluetoothGattCallback {
         }
     }
 
+    private void scheduleCccdRetry(BluetoothGatt gatt, String reason) {
+        if (activeGatt != gatt) {
+            return;
+        }
+        if (cccdRetryCount >= MAX_CCCD_RETRIES) {
+            String error = "Failed to enable notifications after " + MAX_CCCD_RETRIES + " retries: " + reason;
+            DebugLogger.e("GATT", error);
+            listener.onError(error);
+            return;
+        }
+        cccdRetryCount++;
+        DebugLogger.w("GATT", "Retrying CCCD write (" + cccdRetryCount + "/" + MAX_CCCD_RETRIES
+                + ") in " + CCCD_RETRY_DELAY_MS + "ms: " + reason);
+        Runnable retry = () -> {
+            if (activeGatt == gatt && notifyCharacteristic != null) {
+                enableNotifications(gatt);
+            }
+        };
+        cccdRetryRunnable = retry;
+        mainHandler.postDelayed(retry, CCCD_RETRY_DELAY_MS);
+    }
+
     @Override
     public void onDescriptorWrite(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) {
         DebugLogger.i("GATT", "=== onDescriptorWrite ===");
@@ -239,14 +288,14 @@ public class SuzukiGattCallback extends BluetoothGattCallback {
         DebugLogger.d("GATT", "  Status: " + status + " (" + getGattStatusName(status) + ")");
 
         if (status == BluetoothGatt.GATT_SUCCESS) {
+            cccdRetryCount = 0;
+            cancelCccdRetry();
             setState("NOTIFICATIONS_ENABLED");
             DebugLogger.i("GATT", "✓ Notifications enabled successfully");
             DebugLogger.i("GATT", "=== CONNECTION READY ===");
             listener.onReady();
         } else {
-            String error = "Failed to enable notifications, status: " + status;
-            DebugLogger.e("GATT", error);
-            listener.onError(error);
+            scheduleCccdRetry(gatt, "onDescriptorWrite status=" + status);
         }
     }
 
@@ -273,6 +322,7 @@ public class SuzukiGattCallback extends BluetoothGattCallback {
 
     @Override
     public void onCharacteristicWrite(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int status) {
+        cancelWriteTimeout();
         DebugLogger.i("GATT", "=== onCharacteristicWrite ===");
         DebugLogger.d("GATT", "  Characteristic: " + characteristic.getUuid());
         DebugLogger.d("GATT", "  Status: " + status + " (" + getGattStatusName(status) + ")");
@@ -313,29 +363,79 @@ public class SuzukiGattCallback extends BluetoothGattCallback {
         }
     }
 
-    private void executeWrite(BluetoothGatt gatt, byte[] packet) {
-        if (writeCharacteristic != null && gatt != null) {
+    public void cleanup() {
+        cancelPendingTimers();
+        writeQueue.clear();
+        activeGatt = null;
+        writeCharacteristic = null;
+        notifyCharacteristic = null;
+    }
+
+    private void executeWrite(BluetoothGatt gatt, byte[] initialPacket) {
+        byte[] packet = initialPacket;
+        while (packet != null) {
+            cancelWriteTimeout();
+            if (writeCharacteristic == null || gatt == null) {
+                DebugLogger.e("GATT", "Cannot write: writeCharacteristic or gatt is null!");
+                writeQueue.markIdle();
+                return;
+            }
             DebugLogger.logPacket("GATT", "→ Sending to vehicle", packet);
             writeCharacteristic.setValue(packet);
             lastWriteStartMs = SystemClock.elapsedRealtime();
+            final long generation = writeQueue.currentGeneration();
             try {
                 boolean result = gatt.writeCharacteristic(writeCharacteristic);
                 DebugLogger.d("GATT", "  writeCharacteristic() returned: " + result);
-                if (!result) {
-                    DebugLogger.w("GATT", "writeCharacteristic() failed synchronously");
-                    byte[] nextPacket = writeQueue.pollNext();
-                    if (nextPacket != null) {
-                        executeWrite(gatt, nextPacket);
-                    }
+                if (result) {
+                    scheduleWriteTimeout(gatt, generation);
+                    return;
                 }
+                DebugLogger.w("GATT", "writeCharacteristic() failed synchronously; advancing queue");
+                packet = writeQueue.pollNext();
             } catch (SecurityException e) {
                 DebugLogger.e("GATT", "Permission denied for write", e);
                 writeQueue.markIdle();
+                return;
             }
-        } else {
-            DebugLogger.e("GATT", "Cannot write: writeCharacteristic or gatt is null!");
-            writeQueue.markIdle();
         }
+    }
+
+    private void scheduleWriteTimeout(BluetoothGatt gatt, long generation) {
+        Runnable timeout = () -> {
+            BleWriteQueue.WriteAdvance advance = writeQueue.advanceOnTimeout(generation);
+            if (!advance.matched) {
+                return;
+            }
+            DebugLogger.w("GATT", "GATT write callback timed out after " + WRITE_TIMEOUT_MS
+                    + "ms (gen=" + generation + ", remainingQueued=" + writeQueue.size() + "); recovering queue");
+            if (advance.nextPacket != null && activeGatt == gatt) {
+                executeWrite(gatt, advance.nextPacket);
+            }
+        };
+        writeTimeoutRunnable = timeout;
+        mainHandler.postDelayed(timeout, WRITE_TIMEOUT_MS);
+    }
+
+    private void cancelWriteTimeout() {
+        Runnable r = writeTimeoutRunnable;
+        if (r != null) {
+            mainHandler.removeCallbacks(r);
+            writeTimeoutRunnable = null;
+        }
+    }
+
+    private void cancelCccdRetry() {
+        Runnable r = cccdRetryRunnable;
+        if (r != null) {
+            mainHandler.removeCallbacks(r);
+            cccdRetryRunnable = null;
+        }
+    }
+
+    private void cancelPendingTimers() {
+        cancelWriteTimeout();
+        cancelCccdRetry();
     }
 
     private String getGattStatusName(int status) {
