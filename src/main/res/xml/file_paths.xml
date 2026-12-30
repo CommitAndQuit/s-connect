@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="camera_captures"
+        path="camera_captures/" />
+    <files-path
+        name="service_bills"
+        path="service_bills/" />
+</paths>

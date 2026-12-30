@@ -122,6 +122,10 @@ dependencies {
 
     // WorkManager for Periodic Service Reminders (P7)
     implementation "androidx.work:work-runtime:2.9.0"
+
+    // On-device OCR & EXIF orientation for Service Bill scanning
+    implementation 'com.google.mlkit:text-recognition:16.0.0'
+    implementation 'androidx.exifinterface:exifinterface:1.3.7'
 }
 android {
     lint {

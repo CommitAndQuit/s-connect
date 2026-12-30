@@ -48,11 +48,52 @@ public class SConnectApplication extends Application {
                 }
                 oldVersion++;
             }
+            if (oldVersion < 3) {
+                if (!schema.contains("ServiceBillItem")) {
+                    schema.create("ServiceBillItem")
+                            .addField("category", String.class)
+                            .addField("partNumber", String.class)
+                            .addField("description", String.class)
+                            .addField("hsnSac", String.class)
+                            .addField("taxPercent", float.class)
+                            .addField("quantity", float.class)
+                            .addField("rate", float.class)
+                            .addField("taxableAmount", float.class)
+                            .addField("taxAmount", float.class);
+                }
+                if (!schema.contains("ServiceBillRecord")) {
+                    schema.create("ServiceBillRecord")
+                            .addField("id", String.class, FieldAttribute.PRIMARY_KEY)
+                            .addField("serviceDateMs", long.class)
+                            .addField("odometerKm", int.class)
+                            .addField("serviceType", String.class)
+                            .addField("nextServiceDue", String.class)
+                            .addField("dealerName", String.class)
+                            .addField("dealerGstin", String.class)
+                            .addField("invoiceNumber", String.class)
+                            .addField("jobCardNumber", String.class)
+                            .addField("modelName", String.class)
+                            .addField("registrationNumber", String.class)
+                            .addField("serviceAdvisorName", String.class)
+                            .addField("partsSubtotal", float.class)
+                            .addField("labourSubtotal", float.class)
+                            .addField("taxTotal", float.class)
+                            .addField("netTotalAmount", float.class)
+                            .addField("recommendations", String.class)
+                            .addField("notes", String.class)
+                            .addField("photoPath", String.class)
+                            .addField("rawOcrText", String.class)
+                            .addField("source", String.class)
+                            .addField("createdAtMs", long.class)
+                            .addRealmListField("items", schema.get("ServiceBillItem"));
+                }
+                oldVersion++;
+            }
         };
 
         RealmConfiguration config = new RealmConfiguration.Builder()
                 .name("sconnect.realm")
-                .schemaVersion(2)
+                .schemaVersion(3)
                 .allowWritesOnUiThread(true)   // Needed for executeTransactionAsync callbacks
                 .migration(migration)
                 .build();

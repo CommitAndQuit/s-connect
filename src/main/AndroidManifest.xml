@@ -33,6 +33,7 @@
     <uses-permission android:name="android.permission.READ_CONTACTS"/>
 
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
 
     <application
         android:name=".SConnectApplication"
@@ -43,6 +44,16 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme"
         tools:targetApi="31">
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
         
         <activity
             android:name=".ui.activities.MainActivity"
@@ -111,7 +122,7 @@
             android:screenOrientation="portrait"
             android:theme="@style/AppTheme" />
 
-        <!-- P7: Periodic Service Reminders -->
+        <!-- P7: Periodic Service Reminders & Bill History -->
         <activity
             android:name=".ui.activities.ServiceRemindersActivity"
             android:exported="false"
@@ -124,6 +135,18 @@
             android:screenOrientation="portrait"
             android:theme="@style/AppTheme" />
 
+        <activity
+            android:name=".ui.activities.ServiceBillReviewActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/AppTheme" />
+
+        <activity
+            android:name=".ui.activities.ServiceBillDetailActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/AppTheme" />
 
         <activity
             android:name=".ui.activities.VehicleDetailsActivity"
