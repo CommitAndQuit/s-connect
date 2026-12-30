@@ -7,6 +7,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Person;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -58,6 +59,8 @@ public class AppNotificationService extends NotificationListenerService {
     private static final long RECENT_POST_TTL_MS = 10_000L;
     private static final int RECENT_POST_MAX_ENTRIES = 200;
 
+    private static volatile boolean listenerConnected = false;
+
     private final ClusterNotificationParser.UnreadCounter unreadCounter =
             new ClusterNotificationParser.UnreadCounter();
     private final Map<String, Long> recentPostedKeys = new HashMap<>();
@@ -99,21 +102,53 @@ public class AppNotificationService extends NotificationListenerService {
         }
     };
 
+    /**
+     * Asks Android to rebind the notification listener when permission is granted
+     * but the system has unbound the service in the background.
+     */
+    public static void requestRebindIfNeeded(Context context) {
+        if (context == null || listenerConnected) {
+            return;
+        }
+        if (!NotificationAccessHelper.isGranted(context)) {
+            return;
+        }
+        try {
+            ComponentName component = new ComponentName(context, AppNotificationService.class);
+            NotificationListenerService.requestRebind(component);
+            DebugLogger.i(TAG, "Requested NotificationListenerService rebind");
+        } catch (Exception e) {
+            DebugLogger.w(TAG, "Failed to request listener rebind: " + e.getMessage());
+        }
+    }
+
     @Override
     public void onListenerConnected() {
         super.onListenerConnected();
+        listenerConnected = true;
         registerBleStateReceiver();
         syncActiveGoogleMapsNavigation();
     }
 
     @Override
     public void onListenerDisconnected() {
+        listenerConnected = false;
         unregisterBleStateReceiver();
+        if (NotificationAccessHelper.isGranted(this)) {
+            try {
+                NotificationListenerService.requestRebind(
+                        new ComponentName(this, AppNotificationService.class));
+                DebugLogger.w(TAG, "Listener disconnected while access granted; requested rebind");
+            } catch (Exception e) {
+                DebugLogger.w(TAG, "Failed to request rebind on disconnect: " + e.getMessage());
+            }
+        }
         super.onListenerDisconnected();
     }
 
     @Override
     public void onDestroy() {
+        listenerConnected = false;
         unregisterBleStateReceiver();
         super.onDestroy();
     }
@@ -198,7 +233,11 @@ public class AppNotificationService extends NotificationListenerService {
         }
         String packageName = sbn.getPackageName();
         if (GoogleMapsNotificationParser.GOOGLE_MAPS_PACKAGE.equals(packageName)) {
-            onNotificationRemoved(sbn);
+            boolean bundleDismissed = Build.VERSION.SDK_INT >= 37
+                    && reason == REASON_BUNDLE_DISMISSED_API_37;
+            if (!bundleDismissed) {
+                onNotificationRemoved(sbn);
+            }
             return;
         }
 
@@ -263,8 +302,8 @@ public class AppNotificationService extends NotificationListenerService {
         if (sbn == null || !GoogleMapsNotificationParser.GOOGLE_MAPS_PACKAGE.equals(sbn.getPackageName())) {
             return;
         }
-        if (!GoogleMapsNotificationParser.isGoogleMapsNavigationNotification(sbn)
-                && hasActiveGoogleMapsNavNotification()) {
+        // Only stop navigation if no other valid Google Maps navigation notification remains.
+        if (hasActiveGoogleMapsNavNotification(sbn.getKey())) {
             return;
         }
 
@@ -275,7 +314,11 @@ public class AppNotificationService extends NotificationListenerService {
         if (NavigationService.isRunning()) {
             Intent stopIntent = new Intent(this, NavigationService.class);
             stopIntent.setAction(NavigationService.ACTION_GMAPS_NAV_STOP);
-            startService(stopIntent);
+            try {
+                startService(stopIntent);
+            } catch (Exception e) {
+                DebugLogger.w(TAG, "Unable to stop NavigationService: " + e.getMessage());
+            }
         } else {
             Intent arrived = new Intent(NavigationService.ACTION_NAV_ARRIVED);
             arrived.setPackage(getPackageName());
@@ -561,11 +604,11 @@ public class AppNotificationService extends NotificationListenerService {
         sendBroadcast(intent);
     }
 
-    private void handleGoogleMapsPosted(StatusBarNotification sbn) {
+    private boolean handleGoogleMapsPosted(StatusBarNotification sbn) {
         long tStartMs = SystemClock.elapsedRealtime();
         GoogleMapsNotificationParser.NavTurnData turn = GoogleMapsNotificationParser.parse(this, sbn);
         if (turn == null) {
-            return;
+            return false;
         }
 
         boolean stateUnchanged = hasLastDispatchedNav
@@ -576,16 +619,8 @@ public class AppNotificationService extends NotificationListenerService {
                 && Objects.equals(turn.etaFormatted, lastNavEta)
                 && Objects.equals(turn.instruction, lastNavInstruction);
         if (stateUnchanged && (!BleConnectionService.isClusterReady || NavigationService.isRunning())) {
-            return;
+            return true;
         }
-
-        hasLastDispatchedNav = true;
-        lastNavDistance = turn.distanceMeters;
-        lastNavRemaining = turn.remainingRouteMeters;
-        lastNavIcon = turn.turnIconId;
-        lastNavRerouting = turn.isRerouting;
-        lastNavEta = turn.etaFormatted;
-        lastNavInstruction = turn.instruction;
 
         NavigationStateHolder.getInstance().setNavigationUpdate(
                 turn.distanceMeters,
@@ -606,6 +641,7 @@ public class AppNotificationService extends NotificationListenerService {
         sendBroadcast(uiIntent);
 
         boolean dispatchedDirect = false;
+        boolean dispatchSucceeded = true;
         if (BleConnectionService.isClusterReady) {
             dispatchedDirect = NavigationService.onLiveNavigationUpdate(
                     turn.distanceMeters,
@@ -624,19 +660,35 @@ public class AppNotificationService extends NotificationListenerService {
                 serviceIntent.putExtra(NavigationService.EXTRA_ETA, turn.etaFormatted);
                 serviceIntent.putExtra(NavigationService.EXTRA_REROUTING, turn.isRerouting);
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !NavigationService.isRunning()) {
-                    startForegroundService(serviceIntent);
-                } else {
-                    startService(serviceIntent);
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startForegroundService(serviceIntent);
+                    } else {
+                        startService(serviceIntent);
+                    }
+                } catch (Exception e) {
+                    dispatchSucceeded = false;
+                    DebugLogger.e(TAG, "Failed to start NavigationService for GMaps update", e);
                 }
             }
         }
 
+        if (dispatchSucceeded) {
+            hasLastDispatchedNav = true;
+            lastNavDistance = turn.distanceMeters;
+            lastNavRemaining = turn.remainingRouteMeters;
+            lastNavIcon = turn.turnIconId;
+            lastNavRerouting = turn.isRerouting;
+            lastNavEta = turn.etaFormatted;
+            lastNavInstruction = turn.instruction;
+        }
+
         DebugLogger.d(TAG, String.format(
-                "GMaps Nav: dist=%dm rem=%dm icon=%d eta=%s instr='%s' (direct=%s, dispatchMs=%d)",
+                "GMaps Nav: dist=%dm rem=%dm icon=%d eta=%s instr='%s' (direct=%s, ok=%s, dispatchMs=%d)",
                 turn.distanceMeters, turn.remainingRouteMeters, turn.turnIconId,
-                turn.etaFormatted, turn.instruction, dispatchedDirect,
+                turn.etaFormatted, turn.instruction, dispatchedDirect, dispatchSucceeded,
                 SystemClock.elapsedRealtime() - tStartMs));
+        return true;
     }
 
     private void syncActiveGoogleMapsNavigation() {
@@ -646,8 +698,8 @@ public class AppNotificationService extends NotificationListenerService {
                 return;
             }
             for (StatusBarNotification sbn : active) {
-                if (GoogleMapsNotificationParser.isGoogleMapsNavigationNotification(sbn)) {
-                    handleGoogleMapsPosted(sbn);
+                if (GoogleMapsNotificationParser.isGoogleMapsNavigationNotification(sbn)
+                        && handleGoogleMapsPosted(sbn)) {
                     return;
                 }
             }
@@ -656,18 +708,22 @@ public class AppNotificationService extends NotificationListenerService {
         }
     }
 
-    private boolean hasActiveGoogleMapsNavNotification() {
+    private boolean hasActiveGoogleMapsNavNotification(String excludedKey) {
         try {
             StatusBarNotification[] active = getActiveNotifications();
             if (active == null) {
                 return false;
             }
             for (StatusBarNotification sbn : active) {
-                if (GoogleMapsNotificationParser.isGoogleMapsNavigationNotification(sbn)) {
+                if (excludedKey != null && excludedKey.equals(sbn.getKey())) {
+                    continue;
+                }
+                if (GoogleMapsNotificationParser.parse(this, sbn) != null) {
                     return true;
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            DebugLogger.w(TAG, "Unable to verify active Google Maps notifications: " + e.getMessage());
         }
         return false;
     }
@@ -676,7 +732,11 @@ public class AppNotificationService extends NotificationListenerService {
         if (NavigationService.isRunning()) {
             Intent stopIntent = new Intent(this, NavigationService.class);
             stopIntent.setAction(NavigationService.ACTION_GMAPS_NAV_STOP);
-            startService(stopIntent);
+            try {
+                startService(stopIntent);
+            } catch (Exception e) {
+                DebugLogger.w(TAG, "Unable to stop NavigationService: " + e.getMessage());
+            }
         }
     }
 

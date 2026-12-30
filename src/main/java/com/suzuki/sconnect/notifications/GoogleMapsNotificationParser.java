@@ -11,6 +11,7 @@ import android.widget.RemoteViews;
 import android.widget.TextView;
 
 import com.suzuki.sconnect.ble.protocol.SuzukiPacketBuilder;
+import com.suzuki.sconnect.utils.DebugLogger;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -86,11 +87,18 @@ public final class GoogleMapsNotificationParser {
         int progressMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0);
 
         List<String> rvTexts = Collections.emptyList();
-        if (title.isEmpty() || (subText.isEmpty() && !PROGRESS_STYLE_TEMPLATE.equals(template))) {
+        if (title.trim().isEmpty() || (subText.trim().isEmpty() && !PROGRESS_STYLE_TEMPLATE.equals(template))) {
             rvTexts = extractRemoteViewTexts(context, n);
         }
 
-        return parseFields(title, shortCritical, subText, extraText, template, progress, progressMax, rvTexts);
+        NavTurnData parsed = parseFields(
+                title, shortCritical, subText, extraText, template, progress, progressMax, rvTexts);
+        if (parsed == null && Notification.CATEGORY_NAVIGATION.equals(n.category)) {
+            DebugLogger.w("GMapsParser", String.format(Locale.US,
+                    "Unable to parse CATEGORY_NAVIGATION notif (template=%s, titleLen=%d, extraTextLen=%d, subTextLen=%d, chipLen=%d, rvTexts=%d)",
+                    template, title.length(), extraText.length(), subText.length(), shortCritical.length(), rvTexts.size()));
+        }
+        return parsed;
     }
 
     public static NavTurnData parseFields(
@@ -131,6 +139,15 @@ public final class GoogleMapsNotificationParser {
         if (sep > 0) {
             titleDistPart = title.substring(0, sep).trim();
             instruction = title.substring(sep + 3).trim();
+        } else {
+            int bulletSep = title.indexOf(" • ");
+            if (bulletSep > 0) {
+                String candidateDist = title.substring(0, bulletSep).trim();
+                if (parseDistanceMeters(candidateDist) >= 0) {
+                    titleDistPart = candidateDist;
+                    instruction = title.substring(bulletSep + 3).trim();
+                }
+            }
         }
         if (instruction.isEmpty()) {
             instruction = title;
@@ -437,7 +454,9 @@ public final class GoogleMapsNotificationParser {
             Context targetCtx = context.createPackageContext(rv.getPackage(), Context.CONTEXT_IGNORE_SECURITY);
             View root = rv.apply(targetCtx, new FrameLayout(targetCtx));
             collectVisibleTexts(root, out);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            DebugLogger.w("GMapsParser", "RemoteViews apply failed: "
+                    + t.getClass().getSimpleName() + ": " + t.getMessage());
         }
         return out;
     }

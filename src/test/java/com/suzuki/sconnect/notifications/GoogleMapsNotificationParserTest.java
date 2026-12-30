@@ -161,4 +161,36 @@ public class GoogleMapsNotificationParserTest {
         assertEquals(SuzukiPacketBuilder.TurnIcon.STRAIGHT,
                 GoogleMapsNotificationParser.mapInstructionToTurnIcon("Continue onto Wright Ave"));
     }
+
+    @Test
+    public void parseFields_bulletSeparatorOnlyWhenPrefixIsDistance() {
+        GoogleMapsNotificationParser.NavTurnData withDist = GoogleMapsNotificationParser.parseFields(
+                "250 m • Turn right onto Indiranagar 100 Feet Rd",
+                "",
+                "Arrive 8:15 PM",
+                null,
+                "",
+                0,
+                0,
+                Collections.emptyList());
+        assertNotNull(withDist);
+        assertEquals(250, withDist.distanceMeters);
+        assertEquals("Turn right onto Indiranagar 100 Feet Rd", withDist.instruction);
+        assertEquals(SuzukiPacketBuilder.TurnIcon.TURN_RIGHT, withDist.turnIconId);
+        assertEquals("0815PM", withDist.etaFormatted);
+
+        GoogleMapsNotificationParser.NavTurnData nonDist = GoogleMapsNotificationParser.parseFields(
+                "Turn left • Express Lane",
+                "",
+                "Arrive 8:15 PM",
+                null,
+                "",
+                0,
+                0,
+                Collections.emptyList());
+        assertNotNull(nonDist);
+        assertEquals(0, nonDist.distanceMeters);
+        assertEquals("Turn left • Express Lane", nonDist.instruction);
+        assertEquals(SuzukiPacketBuilder.TurnIcon.TURN_LEFT, nonDist.turnIconId);
+    }
 }

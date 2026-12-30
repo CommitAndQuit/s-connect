@@ -200,14 +200,22 @@ public class BleConnectionService extends Service {
         if (intent != null && intent.hasExtra("device")) {
             device = intent.getParcelableExtra("device");
             userName = intent.getStringExtra("userName");
-            deviceName = intent.getStringExtra("deviceName");
+            String intentDeviceName = intent.getStringExtra("deviceName");
+            SharedPreferences prefs = getSharedPreferences("SConnectPrefs", MODE_PRIVATE);
+            if (intentDeviceName != null && !intentDeviceName.trim().isEmpty()) {
+                deviceName = intentDeviceName.trim();
+            } else {
+                deviceName = prefs.getString("ble_device_name", "Suzuki");
+                DebugLogger.w("Service", "Device name was null/empty; using cached name '" + deviceName + "'");
+            }
 
-            getSharedPreferences("SConnectPrefs", MODE_PRIVATE)
-                    .edit()
+            SharedPreferences.Editor editor = prefs.edit()
                     .putString("ble_mac_address", device.getAddress())
-                    .putString("ble_device_name", deviceName)
-                    .putString("ble_user_name", userName)
-                    .apply();
+                    .putString("ble_user_name", userName);
+            if (intentDeviceName != null && !intentDeviceName.trim().isEmpty()) {
+                editor.putString("ble_device_name", deviceName);
+            }
+            editor.apply();
         } else {
             SharedPreferences prefs = getSharedPreferences("SConnectPrefs", MODE_PRIVATE);
             String macAddress = prefs.getString("ble_mac_address", null);
@@ -285,6 +293,7 @@ public class BleConnectionService extends Service {
                 }
                 updateNotification("Ready", "Sending identification...");
                 sendIdentificationPackets();
+                com.suzuki.sconnect.notifications.AppNotificationService.requestRebindIfNeeded(BleConnectionService.this);
                 broadcastStateChange("READY");
             }
 
@@ -413,6 +422,7 @@ public class BleConnectionService extends Service {
     }
 
     private void startHeartbeat() {
+        stopHeartbeat();
         heartbeatCount = 0;
         heartbeatRunnable = new Runnable() {
             @Override
@@ -428,6 +438,7 @@ public class BleConnectionService extends Service {
     private void stopHeartbeat() {
         if (heartbeatRunnable != null) {
             heartbeatHandler.removeCallbacks(heartbeatRunnable);
+            heartbeatRunnable = null;
             DebugLogger.i("Service", "Heartbeat timer stopped (sent " + heartbeatCount + " packets)");
         }
     }
@@ -439,6 +450,7 @@ public class BleConnectionService extends Service {
      */
     @SuppressWarnings("deprecation") // PhoneStateListener is deprecated in API 31 but still works
     private void startSignalStrengthListener() {
+        stopSignalStrengthListener();
         try {
             telephonyManager = (TelephonyManager) getSystemService(TELEPHONY_SERVICE);
             signalListener = new PhoneStateListener() {
@@ -697,6 +709,10 @@ public class BleConnectionService extends Service {
 
         stopSignalStrengthListener();
         stopHeartbeat();
+        cancelPendingRepeats();
+        if (gattCallback != null) {
+            gattCallback.cleanup();
+        }
         if (bluetoothGatt != null) {
             try {
                 bluetoothGatt.disconnect();
